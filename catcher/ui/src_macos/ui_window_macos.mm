@@ -6,8 +6,6 @@
 #include "ui_internal_macos.h"
 #include "mac_keymap.h"
 
-#import <QuartzCore/CADisplayLink.h>
-
 #include <cmath>
 #include <cstring>
 

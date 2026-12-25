@@ -95,6 +95,10 @@ int main(int argc, char** argv)
     }
 
     setvbuf(stdout, NULL, _IONBF, 0);
+    if ([[NSScreen screens] count] == 0) {
+        printf("SKIP 无可用显示（Aqua 会话不可用）\n");
+        return 77;
+    }
     printf("catcher_ui 版本 %s（ABI %u）\n", catcher_ui_version(), catcher_ui_abi_version());
 
     catcher_config_t ccfg;

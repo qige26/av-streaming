@@ -88,6 +88,11 @@ int main(void)
 
     unlink(path);
     rmdir(dir);
-    printf(fail == 0 ? "PASS\n" : "FAILURES: %d\n", fail);
+    if (fail == 0) {
+        printf("PASS\n");
+    }
+    else {
+        printf("FAILURES: %d\n", fail);
+    }
     return fail == 0 ? 0 : 1;
 }

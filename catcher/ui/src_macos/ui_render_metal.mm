@@ -55,7 +55,7 @@ fragment float4 fs_video(VOut in [[stage_in]],
     float vv = (uv.y + u.c_add) * u.c_mul;
     float3 yuv = float3(y, uu, vv);
     float3 rgb = float3(dot(u.r.xyz, yuv), dot(u.g.xyz, yuv), dot(u.b.xyz, yuv));
-    return float4(clamp(rgb, 0.0, 1.0), 1.0);
+    return float4(clamp(rgb, float3(0.0), float3(1.0)), 1.0);
 }
 
 fragment float4 fs_overlay(VOut in [[stage_in]],
