@@ -86,6 +86,7 @@ class UiWindowMac {
 public:
     enum class Change { Created, Resized, Moved, Fullscreen, Focus, CursorCapture, Closed, QuitRequested };
 
+    UiWindowMac() = default;
     ~UiWindowMac();
     UiWindowMac(const UiWindowMac&) = delete;
     UiWindowMac& operator=(const UiWindowMac&) = delete;
