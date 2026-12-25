@@ -41,7 +41,7 @@ jobs:
           rc=$?
           tail -100 build.log
           if [ $rc -ne 0 ]; then
-            grep -nE 'error:|FAILED|CMake Error|fatal error|ninja: build stopped|Assertion|tests failed|Error' build.log | head -40 | while IFS= read -r line; do
+            tail -30 build.log | while IFS= read -r line; do
               echo "::error::$line"
             done
           fi
