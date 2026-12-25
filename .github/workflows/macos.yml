@@ -1,0 +1,87 @@
+name: macOS CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'catcher/**'
+      - 'nat_traverse/**'
+      - 'scripts/**'
+      - '.github/workflows/macos.yml'
+  pull_request:
+    paths:
+      - 'catcher/**'
+      - 'nat_traverse/**'
+      - 'scripts/**'
+      - '.github/workflows/macos.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Environment
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          cmake --version
+          ninja --version
+
+      - name: Cache macOS deps
+        uses: actions/cache@v4
+        with:
+          path: .deps/macos
+          key: macos-deps-v8-a671b212d7fa7b73eaa7be2b8f50e69009f2a6c9fcc14439910682a6e56a6501
+
+      - name: Fetch deps
+        run: bash scripts/fetch-macos-deps
+
+      - name: Configure
+        run: cmake -S catcher/macos -B build/macos -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build/macos
+
+      - name: Test
+        run: ctest --test-dir build/macos --output-on-failure
+
+      - name: Export gate
+        run: bash scripts/check-exports-macos.sh build/macos
+
+      - name: Headless smoke
+        run: |
+          ./build/macos/bin/catcher-demo --headless --help
+          ./build/macos/bin/catcher-sample --help
+          if ./build/macos/bin/catcher-demo --headless --definitely-unknown >/dev/null 2>&1; then
+            echo "unknown option should fail"; exit 1
+          fi
+
+      - name: Dist
+        run: bash scripts/dist-macos.sh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: dist/macos
+          retention-days: 7
+
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          find build/macos -maxdepth 3 -type f \( -name '*.dylib' -o -name '*.app' \) -print || true
+          for f in $(find build/macos -name '*.dylib' 2>/dev/null); do
+            echo "== $f"; lipo -archs "$f" || true; otool -L "$f" || true; vtool -show-build "$f" || true
+          done
+          cat build/macos/Testing/Temporary/LastTest.log 2>/dev/null || true

@@ -1,0 +1,204 @@
+/*
+ * ui-selftest-macos — catcher_ui.dylib 的窗口/事件自测宿主（macOS）
+ *
+ * 用法：ui-selftest-macos [--duration N] [--no-fullscreen]
+ * 步骤：建窗 → 等 WINDOW_CREATED → 改尺寸(800x600) → 等 WINDOW_RESIZED →
+ *       切全屏/退出全屏（可选）→ 触发关闭请求(NSWindow performClose) →
+ *       等 WINDOW_CLOSED 且窗口仍在 → request_quit → 等 QUIT_REQUESTED → destroy。
+ * 需要主线程 pump NSApp（catcher_ui_pump），不进入 catcher_ui_run。
+ */
+#import <AppKit/AppKit.h>
+
+#include "catcher_ui.h"
+#include "catcher_ui_macos.h"
+
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static atomic_int g_saw_created = 0;
+static atomic_int g_saw_resized = 0;
+static atomic_int g_saw_fullscreen = 0;
+static atomic_int g_saw_closed = 0;
+static atomic_int g_saw_quit = 0;
+
+static void on_event(catcher_ui_t* ui, const catcher_ui_event_t* ev, void* user)
+{
+    (void)ui;
+    (void)user;
+    printf("[selftest] 事件 kind=%d", ev->kind);
+    switch (ev->kind) {
+    case CATCHER_UI_EV_WINDOW_CREATED:
+        atomic_store(&g_saw_created, 1);
+        if (ev->data) {
+            const catcher_ui_window_info_t* info = (const catcher_ui_window_info_t*)ev->data;
+            printf("（客户区 %dx%d，window=%p）",
+                   info->client_width, info->client_height, info->hwnd);
+        }
+        break;
+    case CATCHER_UI_EV_WINDOW_RESIZED:
+        atomic_store(&g_saw_resized, 1);
+        if (ev->data) {
+            const catcher_ui_window_info_t* info = (const catcher_ui_window_info_t*)ev->data;
+            printf("（客户区 %dx%d）", info->client_width, info->client_height);
+        }
+        break;
+    case CATCHER_UI_EV_WINDOW_FULLSCREEN:
+        atomic_store(&g_saw_fullscreen, 1);
+        if (ev->data) printf("（全屏=%d）", *(const int*)ev->data);
+        break;
+    case CATCHER_UI_EV_WINDOW_CLOSED:
+        atomic_store(&g_saw_closed, 1);
+        break;
+    case CATCHER_UI_EV_QUIT_REQUESTED:
+        atomic_store(&g_saw_quit, 1);
+        break;
+    default:
+        break;
+    }
+    printf("\n");
+    fflush(stdout);
+}
+
+static int wait_flag(atomic_int* flag, int timeout_ms)
+{
+    for (int i = 0; i < timeout_ms / 20; ++i) {
+        if (atomic_load(flag) != 0) return 1;
+        usleep(20000);
+    }
+    return 0;
+}
+
+static void usage(const char* argv0)
+{
+    printf("用法：%s [--duration N] [--no-fullscreen]\n", argv0);
+}
+
+int main(int argc, char** argv)
+{
+    int duration = 12;
+    int do_fullscreen = 1;
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--duration") == 0 && i + 1 < argc) duration = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--no-fullscreen") == 0) do_fullscreen = 0;
+        else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+            usage(argv[0]);
+            return 0;
+        }
+        else {
+            fprintf(stderr, "不认识的选项：%s\n", argv[i]);
+            usage(argv[0]);
+            return 2;
+        }
+    }
+
+    setvbuf(stdout, NULL, _IONBF, 0);
+    printf("catcher_ui 版本 %s（ABI %u）\n", catcher_ui_version(), catcher_ui_abi_version());
+
+    catcher_config_t ccfg;
+    memset(&ccfg, 0, sizeof(ccfg));
+    ccfg.size = sizeof(ccfg);
+    ccfg.coordinator_url = "ws://127.0.0.1:8443";
+    ccfg.host_id = "ui-selftest";
+
+    catcher_ui_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.size = sizeof(cfg);
+    cfg.title = "ui-selftest — catcher_ui macOS 窗口自测";
+    cfg.window_width = 640;
+    cfg.window_height = 480;
+    cfg.window_x = INT32_MIN;
+    cfg.window_y = INT32_MIN;
+    cfg.start_fullscreen = 0;
+    cfg.client_config = &ccfg;
+
+    catcher_ui_t* ui = NULL;
+    int rc = catcher_ui_create(&cfg, &ui);
+    if (rc != CATCHER_OK) {
+        printf("🔴 catcher_ui_create 失败：%s（%d）\n", catcher_ui_strerror(rc), rc);
+        return 1;
+    }
+    printf("[selftest] create 成功\n");
+
+    [NSApp finishLaunching];
+    catcher_ui_set_event_cb(ui, on_event, NULL);
+
+    // Pump 事件循环直到超时；每轮 10ms
+    const int step_timeout = 3000;
+    for (int t = 0; t < step_timeout; t += 20) {
+        catcher_ui_pump(ui, 10);
+        if (atomic_load(&g_saw_created)) break;
+        usleep(10000);
+    }
+    if (!atomic_load(&g_saw_created)) {
+        printf("FAIL 未收到 WINDOW_CREATED\n");
+        catcher_ui_destroy(ui);
+        return 1;
+    }
+
+    catcher_ui_set_size(ui, 800, 600);
+    for (int t = 0; t < step_timeout; t += 20) {
+        catcher_ui_pump(ui, 10);
+        if (atomic_load(&g_saw_resized)) break;
+        usleep(10000);
+    }
+
+    if (do_fullscreen) {
+        catcher_ui_set_fullscreen(ui, 1);
+        for (int t = 0; t < step_timeout; t += 20) {
+            catcher_ui_pump(ui, 10);
+            if (atomic_load(&g_saw_fullscreen)) break;
+            usleep(10000);
+        }
+        catcher_ui_set_fullscreen(ui, 0);
+        usleep(300000);
+        for (int t = 0; t < step_timeout; t += 20) catcher_ui_pump(ui, 10);
+    }
+
+    // 触发关窗请求（windowShouldClose 返回 NO → WINDOW_CLOSED，窗口保留）
+    void* hwnd = NULL;
+    catcher_ui_get_hwnd(ui, &hwnd);
+    if (hwnd != NULL) {
+        NSWindow* win = (__bridge NSWindow*)hwnd;
+        [win performClose:nil];
+    }
+    for (int t = 0; t < step_timeout; t += 20) {
+        catcher_ui_pump(ui, 10);
+        if (atomic_load(&g_saw_closed)) break;
+        usleep(10000);
+    }
+    int window_still_there = 0;
+    if (hwnd != NULL) {
+        NSWindow* win = (__bridge NSWindow*)hwnd;
+        window_still_there = [win isVisible] ? 1 : 0;
+    }
+    if (window_still_there) printf("[selftest] 关窗请求后窗口仍在\n");
+
+    // request_quit 后仍要 pump 一次把事件派发出来
+    catcher_ui_request_quit(ui);
+    for (int t = 0; t < step_timeout; t += 20) {
+        catcher_ui_pump(ui, 10);
+        if (atomic_load(&g_saw_quit)) break;
+        usleep(10000);
+    }
+
+    int ok = atomic_load(&g_saw_created) && atomic_load(&g_saw_resized) &&
+             atomic_load(&g_saw_closed) && window_still_there && atomic_load(&g_saw_quit);
+    if (do_fullscreen) ok = ok && atomic_load(&g_saw_fullscreen);
+
+    printf("[selftest] 结果 created=%d resized=%d fullscreen=%d closed=%d window_still=%d quit=%d\n",
+           atomic_load(&g_saw_created), atomic_load(&g_saw_resized),
+           atomic_load(&g_saw_fullscreen), atomic_load(&g_saw_closed),
+           window_still_there, atomic_load(&g_saw_quit));
+
+    catcher_ui_destroy(ui);
+    (void)duration;
+    if (!ok) {
+        printf("FAIL 自测未全部通过\n");
+        return 1;
+    }
+    printf("PASS\n");
+    return 0;
+}

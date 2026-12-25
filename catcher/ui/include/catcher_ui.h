@@ -1,5 +1,6 @@
 /*
- * catcher_ui.h — 配套的「帧 → 屏幕」C ABI（第一期：Windows x64）
+ * catcher_ui.h — 配套的「帧 → 屏幕」C ABI（Windows x64 / macOS arm64）
+ *   macOS 额外需要主循环入口（catcher_ui_macos.h）；Windows 由 DLL 自建窗口线程。
  *
  * 定位：把 `libcatcher` 交出来的 GPU 帧真正**显示到屏幕上**的那一整层 ——
  *   · 窗口（本 DLL 自己建、自己跑消息泵）
@@ -49,6 +50,10 @@ extern "C" {
 #  else
 #    define CATCHER_UI_API __declspec(dllimport)
 #  endif
+#elif !defined(_WIN32) && defined(CATCHER_UI_SHARED)
+/* Mach-O / ELF：与 CATCHER_API 同一套导出判据（-fvisibility=hidden 下只有带此属性
+ * 的声明进动态符号表；配合链接期 exported_symbols_list 兜底）。 */
+#  define CATCHER_UI_API __attribute__((visibility("default")))
 #else
 #  define CATCHER_UI_API
 #endif
@@ -71,12 +76,15 @@ typedef struct catcher_ui catcher_ui_t;   /* opaque */
  *       `-12` 无可用机器 / `-13` 机器没起来），而实现走的是 `default:` 分支，
  *       本来就全都转发。照旧话读会以为 -10…-13 不转发。
  *
- * ⚠️ 本文件目前**只登记已经会返回的码**。`-20…-24` 里尚未启用的取值留到
- *    真正有返回路径时再加（"声明了却从不返回的错误码"与写-only 字段是同一类缺陷）。
+ * ⚠️ 本文件只登记已经会返回的码。`-23` 尚无返回路径，留到需要时再加
+ *    （"声明了却从不返回的错误码"与写-only 字段是同一类缺陷）。
+ *    `-22` 仅 macOS 的 create/run/pump/destroy 返回（Windows 不会返回，但 strerror
+ *    两平台统一登记，便于跨平台日志识别）。
  */
 enum {
     CATCHER_UI_ERR_WINDOW         = -20,  /* 建窗 / 注册窗口类 / 窗口线程未能就绪 */
     CATCHER_UI_ERR_INTERNAL       = -21,  /* 内部分配失败等（`catcher.h` 的 -9 是库自己的，不复用） */
+    CATCHER_UI_ERR_MAIN_THREAD    = -22,  /* macOS：必须在主线程调用（create/run/pump/destroy） */
     CATCHER_UI_ERR_WOULD_DEADLOCK = -24,  /* 从本库自己的线程上调了会 join 该线程的入口 */
 };
 
@@ -158,7 +166,7 @@ enum {
  */
 typedef struct catcher_ui_window_info {
     uint32_t size;             /* 必须 = sizeof(catcher_ui_window_info_t) */
-    void*    hwnd;             /* HWND；窗口重建后这个值会变 */
+    void*    hwnd;             /* Windows: HWND；macOS: NSWindow*；窗口重建后可能变化 */
     int32_t  client_width, client_height;   /* 客户区尺寸 */
     int32_t  screen_x, screen_y;            /* 客户区左上角的**屏幕**坐标 */
     int32_t  fullscreen;                    /* 0/1 */
@@ -312,7 +320,8 @@ CATCHER_UI_API int  catcher_ui_get_client_size(const catcher_ui_t* ui, int32_t* 
 
 /* 窗口句柄。逃生门：想把画面**嵌进自己的 UI**（Electron 的 BrowserWindow、
  * Qt 的 widget、WPF 的 HwndHost）的宿主拿它去 SetParent。
- * ⚠️ 拿到之后**不要**自己去 DestroyWindow —— 那会让本 DLL 的窗口线程
+ * Windows 返回 HWND；macOS 返回 NSWindow*（需要 NSView* 用 catcher_ui_get_ns_view）。
+ * ⚠️ 拿到之后**不要**自己去 DestroyWindow / close —— 那会让本 DLL 的窗口生命周期
  * 与它在销毁顺序上打架；要关就调 `catcher_ui_destroy`。 */
 CATCHER_UI_API int  catcher_ui_get_hwnd(const catcher_ui_t* ui, void** out_hwnd);
 
@@ -371,7 +380,7 @@ typedef struct catcher_ui_render_info {
     int32_t  have_last_frame;        /* 1 = 收到过帧（**不代表**画出来了） */
     int32_t  last_frame_width;
     int32_t  last_frame_height;
-    int32_t  last_frame_gpu;         /* 1 = 上一帧走零拷贝（D3D11 纹理）；0 = CPU 上传 */
+    int32_t  last_frame_gpu;         /* 1 = 上一帧走零拷贝（D3D11 纹理 / CVPixelBuffer）；0 = CPU 上传 */
 } catcher_ui_render_info_t;
 
 CATCHER_UI_API int catcher_ui_get_render_info(const catcher_ui_t* ui,

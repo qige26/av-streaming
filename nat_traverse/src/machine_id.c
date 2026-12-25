@@ -32,6 +32,13 @@
 #include <net/if.h>
 #include <ifaddrs.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <IOKit/IOKitLib.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <errno.h>
+#endif
 #endif
 
 /* ── SHA-256 using platform-native APIs ── */
@@ -631,6 +638,174 @@ static int build_hw_blob(char *buf, size_t buf_len) {
 
 #else /* !_WIN32 */
 
+#ifdef __APPLE__
+
+/* Apple 分支（2026-12-25）：macOS 没有 /etc/machine-id，退回 "en0" 会让所有 Mac
+ * 撞同一个 client_id。按以下顺序取一个**唯一且稳定**的值：
+ *   1. IOKit IOPlatformUUID（硬件派生，每次现算不落盘）；
+ *   2. 失败时生成 32 位 hex（UUIDv4 位型），持久化到
+ *      ~/Library/Application Support/TerryStudio/catcher/client_id（0600，原子 rename）；
+ *   3. 连文件都读写不了时，用本进程随机值并打 WARN（不静默复用 en0）。
+ *
+ * 测试钩子（仅测试使用，不在公开头暴露）：
+ *   CATCHER_MACHINE_ID_TEST_FALLBACK=1   跳过 IOKit，强制走回退分支
+ *   CATCHER_MACHINE_ID_TEST_PATH=<path>  覆盖回退文件路径（便于隔离）
+ */
+
+static int apple_hex32(const char *s) {
+    if (!s || strlen(s) != 32) return 0;
+    for (int i = 0; i < 32; i++) {
+        char c = s[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return 0;
+    }
+    return 1;
+}
+
+static void apple_gen_hex32(char out[33]) {
+    static const char hex[] = "0123456789abcdef";
+    uint8_t b[16];
+    arc4random_buf(b, sizeof(b));
+    /* UUIDv4 位型：仅为了可读/可辨，不改变随机性。 */
+    b[6] = (uint8_t)((b[6] & 0x0F) | 0x40);
+    b[8] = (uint8_t)((b[8] & 0x3F) | 0x80);
+    for (int i = 0; i < 16; i++) {
+        out[i * 2]     = hex[b[i] >> 4];
+        out[i * 2 + 1] = hex[b[i] & 0x0F];
+    }
+    out[32] = '\0';
+}
+
+static int apple_mkdir_p(const char *path) {
+    char tmp[1024];
+    if (!path || strlen(path) >= sizeof(tmp)) return -1;
+    snprintf(tmp, sizeof(tmp), "%s", path);
+    for (char *p = tmp + 1; *p; p++) {
+        if (*p != '/') continue;
+        *p = '\0';
+        if (mkdir(tmp, 0700) != 0 && errno != EEXIST) return -1;
+        *p = '/';
+    }
+    if (mkdir(tmp, 0700) != 0 && errno != EEXIST) return -1;
+    return 0;
+}
+
+static int apple_parent_dir(char *dir, size_t dir_len, const char *path) {
+    const char *slash = strrchr(path, '/');
+    if (!slash) { dir[0] = '\0'; return -1; }
+    size_t n = (size_t)(slash - path);
+    if (n == 0) n = 1; /* "/file" */
+    if (n >= dir_len) return -1;
+    memcpy(dir, path, n);
+    dir[n] = '\0';
+    return 0;
+}
+
+static int apple_read_id_file(const char *path, char out[33]) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    char buf[128];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r' ||
+                     buf[n - 1] == ' ' || buf[n - 1] == '\t')) {
+        n--;
+    }
+    if (n != 32) return -1;
+    buf[32] = '\0';
+    if (!apple_hex32(buf)) return -1;
+    memcpy(out, buf, 33);
+    return 0;
+}
+
+static int apple_write_id_file(const char *path, const char id[33]) {
+    char tmp[1100];
+    snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", path, (long)getpid());
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) return -1;
+    char line[34];
+    memcpy(line, id, 32);
+    line[32] = '\n';
+    line[33] = '\0';
+    ssize_t wr = write(fd, line, 33);
+    if (wr == 33) (void)fsync(fd);
+    close(fd);
+    if (wr != 33) { unlink(tmp); return -1; }
+    chmod(tmp, 0600);
+    if (rename(tmp, path) != 0) { unlink(tmp); return -1; }
+    return 0;
+}
+
+static int apple_platform_uuid(char *out, size_t out_len) {
+    io_service_t service = IOServiceGetMatchingService(
+        kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"));
+    if (!service) return -1;
+    CFTypeRef value = IORegistryEntryCreateCFProperty(
+        service, CFSTR("IOPlatformUUID"), kCFAllocatorDefault, 0);
+    IOObjectRelease(service);
+    if (!value) return -1;
+    if (CFGetTypeID(value) != CFStringGetTypeID()) { CFRelease(value); return -1; }
+    char buf[128];
+    buf[0] = '\0';
+    Boolean ok = CFStringGetCString((CFStringRef)value, buf, sizeof(buf),
+                                    kCFStringEncodingUTF8);
+    CFRelease(value);
+    if (!ok || buf[0] == '\0') return -1;
+    snprintf(out, out_len, "%s", buf);
+    return 0;
+}
+
+static void apple_client_id_path(char *path, size_t path_len) {
+    const char *override_path = getenv("CATCHER_MACHINE_ID_TEST_PATH");
+    if (override_path && override_path[0]) {
+        snprintf(path, path_len, "%s", override_path);
+        return;
+    }
+    const char *home = getenv("HOME");
+    if (!home || !home[0]) home = "/tmp";
+    snprintf(path, path_len, "%s/Library/Application Support/TerryStudio/catcher/client_id",
+             home);
+}
+
+static int build_hw_blob(char *buf, size_t buf_len) {
+    const char *force_fallback = getenv("CATCHER_MACHINE_ID_TEST_FALLBACK");
+    char uuid[128];
+    if (!(force_fallback && force_fallback[0] == '1') &&
+        apple_platform_uuid(uuid, sizeof(uuid)) == 0) {
+        snprintf(buf, buf_len, "apple|%s", uuid);
+        return 0;
+    }
+
+    char path[1024];
+    char dir[1024];
+    char id[33];
+    apple_client_id_path(path, sizeof(path));
+
+    if (apple_read_id_file(path, id) == 0) {
+        snprintf(buf, buf_len, "apple-fallback|%s", id);
+        return 0;
+    }
+
+    apple_gen_hex32(id);
+    int persisted = 0;
+    if (apple_parent_dir(dir, sizeof(dir), path) == 0 &&
+        apple_mkdir_p(dir) == 0 &&
+        apple_write_id_file(path, id) == 0) {
+        persisted = 1;
+    } else if (apple_read_id_file(path, id) == 0) {
+        /* 另一个进程可能刚写好；以文件为准 */
+        persisted = 1;
+    }
+    if (!persisted) {
+        NT_LOG("machine_id: macOS client_id 文件不可读/不可写（%s），使用本进程随机值"
+               "（不唯一，请检查应用支持目录权限）", path);
+        apple_gen_hex32(id);
+    }
+    snprintf(buf, buf_len, "apple-fallback|%s", id);
+    return 0;
+}
+
+#else /* !__APPLE__ */
+
 /* POSIX 分支：**未与平台契约对齐**（无盘平台为 Windows-only，此处仅保证确定性）。
  * 采集失败返回 -1，由调用方显式失败 —— 不再退回随机串。 */
 static int collect_hw_attrs(char *buf, size_t buf_len) {
@@ -676,6 +851,7 @@ static int build_hw_blob(char *buf, size_t buf_len) {
     return collect_hw_attrs(buf, buf_len);
 }
 
+#endif /* !__APPLE__ */
 #endif /* _WIN32 */
 
 /* ── Public API ── */

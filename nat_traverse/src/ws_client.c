@@ -531,6 +531,12 @@ static int tcp_connect(const char *host, uint16_t port) {
     int fd = socket(result->ai_family, result->ai_socktype, result->ai_protocol);
     if (fd < 0) { freeaddrinfo(result); return -1; }
 
+#ifdef __APPLE__
+    /* macOS has no MSG_NOSIGNAL; suppress SIGPIPE per-socket (ws_client.c uses
+     * plain send() and deliberately does not install a process signal handler). */
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
     if (ws_set_nonblocking((intptr_t)fd, 1) != 0) { close(fd); freeaddrinfo(result); return -1; }
     int conn_rc = connect(fd, result->ai_addr, (socklen_t)result->ai_addrlen);
     if (conn_rc < 0 && errno != EINPROGRESS && errno != EWOULDBLOCK) {

@@ -1,5 +1,5 @@
 /*
- * catcher.h — libcatcher 的对外 C ABI（第一期：Windows x64）
+ * catcher.h — libcatcher 的对外 C ABI（Windows x64 / Android / macOS arm64）
  *
  * 定位：客户端库，**只出帧 + 回调**。协议栈、解码、输入回传都在库内；
  *       渲染与音频播放**不属于库**，由宿主自行实现（本仓提供一个参考实现，
@@ -83,6 +83,15 @@ enum {
     CATCHER_FMT_NV12_CPU   = 1,   /* planes[0..1] 是 CPU 指针 */
     CATCHER_FMT_D3D11_TEX  = 2,   /* gpu_handle = ID3D11Texture2D*（NV12） */
     CATCHER_FMT_AVFRAME    = 3,   /* gpu/cpu 混合，交由调用方 ffmpeg 处理 */
+    /* macOS VideoToolbox 硬解（2026-12-25）：
+     *   gpu_handle = CVPixelBufferRef（NV12 双平面 8bit），gpu_device/gpu_context = NULL，
+     *   planes[0..1] 不填；width/height、pts_us、add_ref/release 与其它格式同义。
+     * 只承诺 kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange（420v）与
+     * ...FullRange（420f）；其它像素格式由实现回退到 NV12_CPU，不伪造本格式。
+     * ⚠️ CVPixelBufferRef 只在回调内有效；要跨回调保留必须调 add_ref()（CFRetain 包装），
+     *    随后用 release()（CFRelease 包装）释放；add_ref 成功返回 0。
+     * ⚠️ 与 D3D11 纹理一样，保留只保证对象活着、不保证内容不被复用；不要攒帧。 */
+    CATCHER_FMT_CVPIXELBUFFER = 4,
 };
 
 /* ── 配置 ───────────────────────────────────────────────────────────────
@@ -126,9 +135,13 @@ typedef struct {
      * ⚠️ 给了 id 时库**不会**先拉列表（那是 A1/A2 既有路径的行为保证）；
      *    只有在协调器回了"找不到"之后才可能去查一次，见 `catcher_start` 的说明。 */
     const char* host_id;
-    const char* client_id;         /* NULL = 自动生成：硬件指纹（与 pitcher 的 machine_id
-                                    * 同源，sha256("<system_uuid>|<board_serial>|<sorted macs>")[:32]，
-                                    * 每次现算不落盘）。显式配置仍优先生效 */
+    const char* client_id;         /* NULL = 自动生成：
+                                    *   Windows/Android：硬件指纹（与 pitcher 的 machine_id 同源，
+                                    *     sha256("<system_uuid>|<board_serial>|<sorted macs>")[:32]）。
+                                    *   macOS：优先 IOKit IOPlatformUUID → sha256[:32]；不可用时生成
+                                    *     UUIDv4 并持久化到 ~/Library/Application Support/TerryStudio/
+                                    *     catcher/client_id（0600）；读取失败则本进程随机并打 WARN。
+                                    *     显式配置始终最优先。 */
     const char* stun_server;       /* NULL = 交给 nat_traverse 自己的默认值 */
 
     /* 🔴 下面这四个**会一路传到 pitcher 的编码器**：写进 SDP 的
@@ -207,9 +220,9 @@ typedef struct catcher_frame {
     void*    planes[4];            /* CPU 数据指针，或 NULL */
     uint32_t strides[4];           /* 每行字节数（CPU 格式） */
 
-    void*    gpu_handle;           /* ID3D11Texture2D* 等，或 NULL */
-    void*    gpu_device;           /* ID3D11Device*，或 NULL */
-    void*    gpu_context;          /* ID3D11DeviceContext*，或 NULL */
+    void*    gpu_handle;           /* ID3D11Texture2D* / CVPixelBufferRef 等，或 NULL */
+    void*    gpu_device;           /* ID3D11Device*，或 NULL（CVPixelBuffer 为 NULL） */
+    void*    gpu_context;          /* ID3D11DeviceContext*，或 NULL（CVPixelBuffer 为 NULL） */
     /* 🔴 CATCHER_FMT_D3D11_TEX 下 gpu_handle 是**纹理数组**，不是单张纹理 ——
      * FFmpeg 的 D3D11VA 解码池默认用 Texture2DArray。取 NV12 的视图要
      *   CreateShaderResourceView(gpu_handle, &{format=NV12, ViewDimension=
@@ -227,6 +240,7 @@ typedef struct catcher_frame {
      *    照着上面那句写的宿主会在第一次收到硬解帧时调一个空指针**直接崩**）。
      *    两条路径的实现不同，宿主**不需要判空**，只看返回值：
      *      · `CATCHER_FMT_D3D11_TEX` → 真的 AddRef/Release（纹理是 COM 对象），返回 0；
+     *      · `CATCHER_FMT_CVPIXELBUFFER` → CFRetain/CFRelease 包装，返回 0；
      *      · `CATCHER_FMT_NV12_CPU`  → 返回**非 0**（CPU 平面出了回调就还回解码器，
      *        没有保留的余地 —— 要留只能自己拷贝）。
      *

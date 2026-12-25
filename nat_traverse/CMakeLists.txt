@@ -103,6 +103,10 @@ if(WIN32)
 else()
     find_package(Threads REQUIRED)
     target_link_libraries(nat_traverse PRIVATE Threads::Threads)
+    if(APPLE)
+        # machine_id.c: IOPlatformUUID via IOKit + CoreFoundation string decode.
+        target_link_libraries(nat_traverse PRIVATE "-framework IOKit" "-framework CoreFoundation")
+    endif()
 endif()
 
 # Link libjuice and KCP

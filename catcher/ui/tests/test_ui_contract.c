@@ -62,6 +62,7 @@ int main(void)
         static const int codes[] = {
             CATCHER_UI_ERR_WINDOW,
             CATCHER_UI_ERR_INTERNAL,
+            CATCHER_UI_ERR_MAIN_THREAD,
             CATCHER_UI_ERR_WOULD_DEADLOCK,
         };
         const size_t n = sizeof(codes) / sizeof(codes[0]);

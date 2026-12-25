@@ -20,8 +20,12 @@
 #include <cstdlib>
 #include <chrono>
 #include <ctime>
+#include <mutex>
 #include <new>       // std::nothrow
 #include <string>
+#ifdef __APPLE__
+#include <csignal>
+#endif
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -254,11 +258,24 @@ const char* catcher_strerror(int code)
 }
 
 // ── 生命周期 ────────────────────────────────────────────────────────────────
+static void apple_ignore_sigpipe_once()
+{
+#ifdef __APPLE__
+    /* macOS: plain send() on a closed peer raises SIGPIPE. mcc's enet and
+     * libjuice's Apple branches also do not set SO_NOSIGPIPE; ignoring it once
+     * per process prevents the whole catcher process from being killed on a
+     * normal remote disconnect. (ws_client.c additionally sets SO_NOSIGPIPE.) */
+    static std::once_flag once;
+    std::call_once(once, [] { std::signal(SIGPIPE, SIG_IGN); });
+#endif
+}
+
 int catcher_create(const catcher_config_t* cfg, catcher_client_t** out)
 {
     if (cfg == nullptr || out == nullptr) {
         return CATCHER_ERR_INVALID_ARG;
     }
+    apple_ignore_sigpipe_once();
     // 前向兼容契约：调用方必须先置 size，不满足则一个字段都不读。
     if (cfg->size < sizeof(catcher_config_t)) {
         return CATCHER_ERR_INVALID_ARG;

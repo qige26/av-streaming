@@ -17,20 +17,19 @@ extern "C" {
 #endif
 
 /**
- * Compute the hardware fingerprint (deterministic; recomputed on every call).
+ * Compute the machine fingerprint (recomputed on every call on Windows/Linux;
+ * on macOS it is derived from IOKit IOPlatformUUID, with a persisted random
+ * fallback when IOKit is unavailable).
  *
- * Mirrors the diskless platform agent's algorithm bit-for-bit:
+ * Windows mirrors the diskless platform agent's algorithm bit-for-bit:
  *   sha256("<system_uuid>|<board_serial>|<mac1>,<mac2>,...")[:32]
  * See machine_id.c for why the two sides must agree exactly.
- *
- * Deliberately does NOT cache to disk: the platform agent recomputes per boot,
- * and a cached value baked into a golden image would make every clone claim
- * the same identity.
  *
  * @param out      Output buffer for the fingerprint hex string (33 bytes:
  *                 32 hex chars + null terminator).
  * @param out_len  Size of output buffer (must be >= 33).
- * @return 0 on success, -1 if hardware probing failed (never a random value).
+ * @return 0 on success, -1 if probing failed (Windows/Linux never fabricate
+ *         a random value; macOS falls back to a persisted random id).
  */
 NT_API int nt_machine_id_get_or_create(char *out, size_t out_len);
 
