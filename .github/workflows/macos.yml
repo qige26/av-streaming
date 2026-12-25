@@ -68,7 +68,7 @@ jobs:
           cmake --build build/macos 2>&1 | tee build/build.log
           rc=${PIPESTATUS[0]}
           if [ $rc -ne 0 ]; then
-            msg=$(grep -E "error:|Error|FAILED" build/build.log | tail -30 | tr '\n' ' ' | sed 's/%/%25/g')
+            msg=$(grep -E "error:|fatal error:|Error|FAILED|Undefined symbols|ld: " build/build.log | tail -30 | tr '\n' ' ' | sed 's/%/%25/g')
             echo "::error title=Build failed::$msg"
             exit $rc
           fi

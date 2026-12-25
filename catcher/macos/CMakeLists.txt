@@ -44,6 +44,10 @@ endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/deps.cmake")
 
+# 构建树内测试/样例可执行文件要靠 rpath 找到 libcatcher*.dylib 与预编译 dylib。
+set(CMAKE_BUILD_RPATH "${CMAKE_BINARY_DIR}/lib;${MACOS_DEPS_LIB_DIR}")
+find_package(Threads REQUIRED)
+
 enable_testing()
 
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
