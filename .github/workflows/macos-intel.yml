@@ -1,0 +1,38 @@
+name: macOS CI (Intel compile check)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/macos-intel.yml'
+      - 'catcher/**'
+      - 'nat_traverse/**'
+      - 'scripts/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-intel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    env:
+      MACOS_ARCH: x86_64
+      MACOS_MIN_VERSION: "13.0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show toolchain
+        run: |
+          uname -a
+          sw_vers
+          cmake --version
+          clang --version
+      - name: Fetch macOS dependencies
+        run: bash scripts/fetch-macos-deps
+      - name: Build and test
+        run: bash scripts/build-macos.sh
