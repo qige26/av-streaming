@@ -5,7 +5,7 @@
 int main(void)
 {
     const char* name = av_hwdevice_get_type_name(AV_HWDEVICE_TYPE_VIDEOTOOLBOX);
-    AVHWDeviceType t = av_hwdevice_find_type_by_name("videotoolbox");
+    enum AVHWDeviceType t = av_hwdevice_find_type_by_name("videotoolbox");
     printf("av_hwdevice_get_type_name(VIDEOTOOLBOX)=%s find_type=%d\n",
            name ? name : "(null)", (int)t);
     if (t == AV_HWDEVICE_TYPE_NONE) {
