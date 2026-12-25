@@ -118,6 +118,10 @@ int main(int argc, char** argv)
     cfg.start_fullscreen = 0;
     cfg.client_config = &ccfg;
 
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    [NSApp activateIgnoringOtherApps:YES];
+
     catcher_ui_t* ui = NULL;
     int rc = catcher_ui_create(&cfg, &ui);
     if (rc != CATCHER_OK) {
