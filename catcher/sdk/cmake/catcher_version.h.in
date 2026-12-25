@@ -1,0 +1,28 @@
+/**
+ * @file catcher_version.h.in
+ * @brief `catcher_version()` / `catcher_ui_version()` 返回的那个版本串 —— 模板。
+ *
+ * 🔴 av-streaming 2026-10-20：本文件**不是**头文件，是 `configure_file` 的输入。
+ *    展开由 `catcher/sdk/cmake/version_resource.cmake` 完成，产物是构建目录里的
+ *    `generated/catcher_version.h`，由两个库各自 `#include`。
+ *
+ * **它解决的是什么**：在此之前，`catcher_version()` 与 `catcher_ui_version()`
+ * 返回的是各自 `.cpp` 里的**手写字面量**（两处 `"0.1.0"`）。改 CMake 里的版本号时
+ * 那两处**不会跟着变** —— 构建全绿，程序却报旧版本号，而 Windows 文件属性里已经是
+ * 新版本号了。现在两者同源于 `catcher/sdk/CMakeLists.txt` 的
+ * `project(catcher-sdk VERSION …)`，结构上不可能再分叉。
+ *
+ * ⚠️ **它和 ABI 版本是两回事**，别混：
+ *   · `CATCHER_VERSION_STRING`（本文件）—— **产品版本串**，每次发版都动；
+ *   · `CATCHER_ABI_VERSION` / `CATCHER_UI_ABI_VERSION`（公开头里）—— **结构体布局
+ *     的版本**，只在布局真的变了时才动，宿主拿它做兼容性判断。
+ */
+#ifndef CATCHER_VERSION_H
+#define CATCHER_VERSION_H
+
+// 单一出处：catcher/sdk/CMakeLists.txt 的 project(catcher-sdk VERSION @PROJECT_VERSION@)。
+// 同一份资源的 Windows VERSIONINFO（FileVersion/ProductVersion）也从它派生 ——
+// 多一个恒为 0 的第 4 段，即 "@CATCHER_VERSION_RC@"。见 version_info.rc.in。
+#define CATCHER_VERSION_STRING "@PROJECT_VERSION@"
+
+#endif  // CATCHER_VERSION_H

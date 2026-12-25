@@ -1,0 +1,5 @@
+/build/
+/dist/
+/run/
+/.deps/
+**/.DS_Store
