@@ -1,7 +1,7 @@
 set(MACOS_APP_EXECUTABLE "catcher-demo")
 set(MACOS_APP_BUNDLE_ID "com.terrystudio.catcher-demo")
 set(MACOS_APP_NAME "catcher-demo")
-configure_file("${CMAKE_CURRENT_SOURCE_DIR}/../../macos/Info.plist.in"
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/../../../macos/Info.plist.in"
                "${CMAKE_CURRENT_BINARY_DIR}/Info.plist" @ONLY)
 
 add_executable(catcher-demo MACOSX_BUNDLE

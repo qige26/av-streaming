@@ -204,6 +204,9 @@ void UiWindowMac::show()
 
 void UiWindowMac::destroy()
 {
+    // 拆除期间不再通知宿主（on_change 里的 ui 可能正处于 destroy/析构路径）。
+    on_change = nullptr;
+    event_handler = nullptr;
     if (display_link_) {
         CADisplayLink* link = (__bridge CADisplayLink*)display_link_;
         [link invalidate];

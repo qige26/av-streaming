@@ -257,7 +257,7 @@ add_test(NAME mac_vtprobe COMMAND mac-vtprobe)
 add_subdirectory("${CATCHER_DIR}/ui/tools/ui-selftest-macos"
                  "${CMAKE_BINARY_DIR}/ui-selftest-macos")
 
-add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/samples/minimal"
+add_subdirectory("${CATCHER_DIR}/samples/macos/minimal"
                  "${CMAKE_BINARY_DIR}/catcher-sample")
-add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/samples/demo"
+add_subdirectory("${CATCHER_DIR}/samples/macos/demo"
                  "${CMAKE_BINARY_DIR}/catcher-demo")

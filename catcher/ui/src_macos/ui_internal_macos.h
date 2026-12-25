@@ -12,6 +12,7 @@
 #import <CoreVideo/CoreVideo.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <AudioUnit/AudioUnit.h>
+#import <AudioUnit/AudioOutputUnit.h>
 
 #include <atomic>
 #include <chrono>
