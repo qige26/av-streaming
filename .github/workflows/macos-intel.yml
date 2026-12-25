@@ -35,4 +35,14 @@ jobs:
       - name: Fetch macOS dependencies
         run: bash scripts/fetch-macos-deps
       - name: Build and test
-        run: bash scripts/build-macos.sh
+        run: |
+          set +e
+          bash scripts/build-macos.sh > build.log 2>&1
+          rc=$?
+          tail -100 build.log
+          if [ $rc -ne 0 ]; then
+            grep -nE 'error:|FAILED|CMake Error|fatal error|ninja: build stopped|Assertion|tests failed|Error' build.log | head -40 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+          fi
+          exit $rc
