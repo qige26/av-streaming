@@ -2,7 +2,7 @@
  * mac_keymap.c — macOS 物理键码（kVK_*）→ Windows 虚拟键（VK）纯 C 表
  *
  * 目的：按下 macOS 物理键位（与 Moonlight 的 SDL scancode 语义一致），发到主机侧的
- * Windows VK。左/右修饰键分别映射到 VK_L*/VK_R*；未映射键返回 0（调用方丢弃）。
+ * Windows VK。左/右修饰键分别映射到 VK_L* / VK_R*；未映射键返回 0（调用方丢弃）。
  *
  * 数值取自 macOS HIToolbox Events.h 的 kVK_* 常量与 Windows WinUser.h 的 VK_*。
  * 本文件不 include 平台头，便于在 CI 上以纯 C 单测。
