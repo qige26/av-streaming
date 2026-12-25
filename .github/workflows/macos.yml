@@ -48,13 +48,43 @@ jobs:
         run: bash scripts/fetch-macos-deps
 
       - name: Configure
-        run: cmake -S catcher/macos -B build/macos -G Ninja -DCMAKE_BUILD_TYPE=Release
+        shell: bash
+        run: |
+          mkdir -p build
+          set +e
+          cmake -S catcher/macos -B build/macos -G Ninja -DCMAKE_BUILD_TYPE=Release 2>&1 | tee build/configure.log
+          rc=${PIPESTATUS[0]}
+          if [ $rc -ne 0 ]; then
+            msg=$(tail -c 1800 build/configure.log | tr '\n' ' ' | sed 's/%/%25/g')
+            echo "::error title=Configure failed::$msg"
+            exit $rc
+          fi
 
       - name: Build
-        run: cmake --build build/macos
+        shell: bash
+        run: |
+          mkdir -p build
+          set +e
+          cmake --build build/macos 2>&1 | tee build/build.log
+          rc=${PIPESTATUS[0]}
+          if [ $rc -ne 0 ]; then
+            msg=$(grep -E "error:|Error|FAILED" build/build.log | tail -30 | tr '\n' ' ' | sed 's/%/%25/g')
+            echo "::error title=Build failed::$msg"
+            exit $rc
+          fi
 
       - name: Test
-        run: ctest --test-dir build/macos --output-on-failure
+        shell: bash
+        run: |
+          mkdir -p build
+          set +e
+          ctest --test-dir build/macos --output-on-failure 2>&1 | tee build/test.log
+          rc=${PIPESTATUS[0]}
+          if [ $rc -ne 0 ]; then
+            msg=$(tail -c 1800 build/test.log | tr '\n' ' ' | sed 's/%/%25/g')
+            echo "::error title=Test failed::$msg"
+            exit $rc
+          fi
 
       - name: Export gate
         run: bash scripts/check-exports-macos.sh build/macos

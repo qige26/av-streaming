@@ -4,6 +4,9 @@
 # 共享核心清单来自 catcher/sdk/cmake/sources.cmake。
 cmake_minimum_required(VERSION 3.16)
 
+# CMake 4 移除了 <3.5 兼容；上游 mcc/enet 的 cmake_minimum_required 仍写 3.1/2.8。
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
+
 project(catcher-macos VERSION 0.1.0 LANGUAGES C CXX OBJC OBJCXX)
 
 # 决策：只做 arm64（Apple Silicon），最低 macOS 14。
