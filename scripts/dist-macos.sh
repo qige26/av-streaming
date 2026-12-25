@@ -37,7 +37,7 @@ normalize_dylib() {
       *" $dbase "*) [[ "$dep" == "@rpath/$dbase" ]] || install_name_tool -change "$dep" "@rpath/$dbase" "$f" || true ;;
     esac
   done < <(otool -L "$f" | awk 'NR>1 {print $1}')
-  otool -l "$f" | grep -q "@loader_path" || install_name_tool -add_rpath "@loader_path" "$f" || true
+  otool -l "$f" | grep "@loader_path" >/dev/null || install_name_tool -add_rpath "@loader_path" "$f" || true
 }
 
 for f in "$DIST/lib/libcatcher.dylib" "$DIST/lib/libcatcher_ui.dylib" "$DIST/lib/"*.dylib; do
@@ -65,7 +65,7 @@ for app_name in catcher-demo catcher-sample; do
       *" $dbase "*) [[ "$dep" == "@rpath/$dbase" ]] || install_name_tool -change "$dep" "@rpath/$dbase" "$exe" || true ;;
     esac
   done < <(otool -L "$exe" | awk 'NR>1 {print $1}')
-  otool -l "$exe" | grep -q "@executable_path/../Frameworks" || \
+  otool -l "$exe" | grep "@executable_path/../Frameworks" >/dev/null || \
     install_name_tool -add_rpath "@executable_path/../Frameworks" "$exe" || true
   for f in "$app/Contents/Frameworks/"*.dylib; do
     normalize_dylib "$f"

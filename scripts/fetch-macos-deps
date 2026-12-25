@@ -44,7 +44,10 @@ for f in $DYLIB_NAMES; do
   [[ -f "$p" ]] || { echo "[deps] 缺文件：$p" >&2; exit 1; }
   archs="$(lipo -archs "$p")"
   echo "[deps] $f archs: $archs"
-  echo "$archs" | grep -q arm64 || { echo "[deps] $f 不含 arm64" >&2; exit 1; }
+  case "$archs" in
+    *arm64*) ;;
+    *) echo "[deps] $f 不含 arm64" >&2; exit 1 ;;
+  esac
   vtool -show-build "$p" 2>/dev/null | head -20 || true
 
   install_name_tool -id "@rpath/$f" "$p"
@@ -61,10 +64,10 @@ for f in $DYLIB_NAMES; do
   done <<< "$deps"
 done
 
-strings "$DEST/lib/libavcodec.62.dylib" | grep -qi videotoolbox || {
+if ! strings "$DEST/lib/libavcodec.62.dylib" | grep -i videotoolbox >/dev/null; then
   echo "[deps] libavcodec 未发现 videotoolbox 字符串" >&2
   exit 1
-}
+fi
 echo "[deps] VideoToolbox 字符串检查通过"
 
 echo "$SHA256" > "$DEST/.deps-sha256"
