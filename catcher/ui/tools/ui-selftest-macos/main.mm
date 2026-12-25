@@ -12,17 +12,17 @@
 #include "catcher_ui.h"
 #include "catcher_ui_macos.h"
 
-#include <stdatomic.h>
+#include <atomic>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-static atomic_int g_saw_created = 0;
-static atomic_int g_saw_resized = 0;
-static atomic_int g_saw_fullscreen = 0;
-static atomic_int g_saw_closed = 0;
-static atomic_int g_saw_quit = 0;
+static std::atomic<int> g_saw_created{0};
+static std::atomic<int> g_saw_resized{0};
+static std::atomic<int> g_saw_fullscreen{0};
+static std::atomic<int> g_saw_closed{0};
+static std::atomic<int> g_saw_quit{0};
 
 static void on_event(catcher_ui_t* ui, const catcher_ui_event_t* ev, void* user)
 {
@@ -31,7 +31,7 @@ static void on_event(catcher_ui_t* ui, const catcher_ui_event_t* ev, void* user)
     printf("[selftest] 事件 kind=%d", ev->kind);
     switch (ev->kind) {
     case CATCHER_UI_EV_WINDOW_CREATED:
-        atomic_store(&g_saw_created, 1);
+        g_saw_created.store(1);
         if (ev->data) {
             const catcher_ui_window_info_t* info = (const catcher_ui_window_info_t*)ev->data;
             printf("（客户区 %dx%d，window=%p）",
@@ -39,21 +39,21 @@ static void on_event(catcher_ui_t* ui, const catcher_ui_event_t* ev, void* user)
         }
         break;
     case CATCHER_UI_EV_WINDOW_RESIZED:
-        atomic_store(&g_saw_resized, 1);
+        g_saw_resized.store(1);
         if (ev->data) {
             const catcher_ui_window_info_t* info = (const catcher_ui_window_info_t*)ev->data;
             printf("（客户区 %dx%d）", info->client_width, info->client_height);
         }
         break;
     case CATCHER_UI_EV_WINDOW_FULLSCREEN:
-        atomic_store(&g_saw_fullscreen, 1);
+        g_saw_fullscreen.store(1);
         if (ev->data) printf("（全屏=%d）", *(const int*)ev->data);
         break;
     case CATCHER_UI_EV_WINDOW_CLOSED:
-        atomic_store(&g_saw_closed, 1);
+        g_saw_closed.store(1);
         break;
     case CATCHER_UI_EV_QUIT_REQUESTED:
-        atomic_store(&g_saw_quit, 1);
+        g_saw_quit.store(1);
         break;
     default:
         break;
@@ -62,10 +62,10 @@ static void on_event(catcher_ui_t* ui, const catcher_ui_event_t* ev, void* user)
     fflush(stdout);
 }
 
-static int wait_flag(atomic_int* flag, int timeout_ms)
+static int wait_flag(std::atomic<int>* flag, int timeout_ms)
 {
     for (int i = 0; i < timeout_ms / 20; ++i) {
-        if (atomic_load(flag) != 0) return 1;
+        if (flag->load() != 0) return 1;
         usleep(20000);
     }
     return 0;
@@ -133,10 +133,10 @@ int main(int argc, char** argv)
     const int step_timeout = 3000;
     for (int t = 0; t < step_timeout; t += 20) {
         catcher_ui_pump(ui, 10);
-        if (atomic_load(&g_saw_created)) break;
+        if (g_saw_created.load()) break;
         usleep(10000);
     }
-    if (!atomic_load(&g_saw_created)) {
+    if (!g_saw_created.load()) {
         printf("FAIL 未收到 WINDOW_CREATED\n");
         catcher_ui_destroy(ui);
         return 1;
@@ -145,7 +145,7 @@ int main(int argc, char** argv)
     catcher_ui_set_size(ui, 800, 600);
     for (int t = 0; t < step_timeout; t += 20) {
         catcher_ui_pump(ui, 10);
-        if (atomic_load(&g_saw_resized)) break;
+        if (g_saw_resized.load()) break;
         usleep(10000);
     }
 
@@ -153,7 +153,7 @@ int main(int argc, char** argv)
         catcher_ui_set_fullscreen(ui, 1);
         for (int t = 0; t < step_timeout; t += 20) {
             catcher_ui_pump(ui, 10);
-            if (atomic_load(&g_saw_fullscreen)) break;
+            if (g_saw_fullscreen.load()) break;
             usleep(10000);
         }
         catcher_ui_set_fullscreen(ui, 0);
@@ -170,7 +170,7 @@ int main(int argc, char** argv)
     }
     for (int t = 0; t < step_timeout; t += 20) {
         catcher_ui_pump(ui, 10);
-        if (atomic_load(&g_saw_closed)) break;
+        if (g_saw_closed.load()) break;
         usleep(10000);
     }
     int window_still_there = 0;
@@ -184,18 +184,18 @@ int main(int argc, char** argv)
     catcher_ui_request_quit(ui);
     for (int t = 0; t < step_timeout; t += 20) {
         catcher_ui_pump(ui, 10);
-        if (atomic_load(&g_saw_quit)) break;
+        if (g_saw_quit.load()) break;
         usleep(10000);
     }
 
-    int ok = atomic_load(&g_saw_created) && atomic_load(&g_saw_resized) &&
-             atomic_load(&g_saw_closed) && window_still_there && atomic_load(&g_saw_quit);
-    if (do_fullscreen) ok = ok && atomic_load(&g_saw_fullscreen);
+    int ok = g_saw_created.load() && g_saw_resized.load() &&
+             g_saw_closed.load() && window_still_there && g_saw_quit.load();
+    if (do_fullscreen) ok = ok && g_saw_fullscreen.load();
 
     printf("[selftest] 结果 created=%d resized=%d fullscreen=%d closed=%d window_still=%d quit=%d\n",
-           atomic_load(&g_saw_created), atomic_load(&g_saw_resized),
-           atomic_load(&g_saw_fullscreen), atomic_load(&g_saw_closed),
-           window_still_there, atomic_load(&g_saw_quit));
+           g_saw_created.load(), g_saw_resized.load(),
+           g_saw_fullscreen.load(), g_saw_closed.load(),
+           window_still_there, g_saw_quit.load());
 
     catcher_ui_destroy(ui);
     (void)duration;

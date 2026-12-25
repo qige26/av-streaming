@@ -68,8 +68,12 @@ jobs:
           cmake --build build/macos 2>&1 | tee build/build.log
           rc=${PIPESTATUS[0]}
           if [ $rc -ne 0 ]; then
-            msg=$(grep -E "error:|fatal error:|Error|FAILED|Undefined symbols|ld: " build/build.log | tail -30 | tr '\n' ' ' | sed 's/%/%25/g')
-            echo "::error title=Build failed::$msg"
+            grep -E "error:|fatal error:|Undefined symbols|ld: " build/build.log | head -15 | while IFS= read -r line; do
+              echo "::error title=Build error::$(printf '%s' "$line" | sed 's/%/%25/g')"
+            done
+            tail -10 build/build.log | while IFS= read -r line; do
+              echo "::error title=Build tail::$(printf '%s' "$line" | sed 's/%/%25/g')"
+            done
             exit $rc
           fi
 
@@ -81,8 +85,12 @@ jobs:
           ctest --test-dir build/macos --output-on-failure 2>&1 | tee build/test.log
           rc=${PIPESTATUS[0]}
           if [ $rc -ne 0 ]; then
-            msg=$(tail -c 1800 build/test.log | tr '\n' ' ' | sed 's/%/%25/g')
-            echo "::error title=Test failed::$msg"
+            grep -E "FAIL|Failed|error:|tests failed|Total Test time" build/test.log | head -15 | while IFS= read -r line; do
+              echo "::error title=Test failure::$(printf '%s' "$line" | sed 's/%/%25/g')"
+            done
+            tail -10 build/test.log | while IFS= read -r line; do
+              echo "::error title=Test tail::$(printf '%s' "$line" | sed 's/%/%25/g')"
+            done
             exit $rc
           fi
 
