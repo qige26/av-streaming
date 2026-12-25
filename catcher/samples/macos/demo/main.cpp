@@ -277,41 +277,62 @@ int run_headless(const DemoConfig& cfg)
 
         int round_rc = 0;
         for (int r = 0; r < reuse; ++r) {
-            g_connected.store(false);
-            g_disconnected.store(false);
-            g_disconnectCode.store(0);
-            printf("[demo] 第 %d/%d 轮开始连接 %s%s\n", round + 1, rounds,
-                   cfg.coordinator_url.c_str(), cfg.host_id.empty() ? "" : " (host)");
-            rc = catcher_start(c);
-            if (rc != CATCHER_OK) {
-                fprintf(stderr, "🔴 catcher_start 失败：%s（%d）\n", catcher_strerror(rc), rc);
-                round_rc = rc;
-                break;
-            }
-            if (cfg.input_test) run_input_test(c);
+            int attempt = 0;
+            bool finished = false;
+            while (!finished) {
+                g_connected.store(false);
+                g_disconnected.store(false);
+                g_disconnectCode.store(0);
+                printf("[demo] 第 %d/%d 轮开始连接 %s%s%s\n", round + 1, rounds,
+                       cfg.coordinator_url.c_str(), cfg.host_id.empty() ? "" : " (host)",
+                       attempt > 0 ? " [reconnect]" : "");
+                rc = catcher_start(c);
+                if (rc != CATCHER_OK) {
+                    fprintf(stderr, "🔴 catcher_start 失败：%s（%d）\n", catcher_strerror(rc), rc);
+                    if (cfg.auto_reconnect && attempt < 5) {
+                        ++attempt;
+                        int backoff = attempt * 2 > 10 ? 10 : attempt * 2;
+                        printf("[demo] %d 秒后重试…\n", backoff);
+                        sleep((unsigned)backoff);
+                        continue;
+                    }
+                    round_rc = rc;
+                    break;
+                }
+                if (cfg.input_test) run_input_test(c);
 
-            int duration = cfg.duration_sec > 0 ? cfg.duration_sec : 15;
-            if (cfg.duration_sec <= 0) {
-                printf("[demo] headless 需要正的 --duration；使用 %d 秒\n", duration);
+                int duration = cfg.duration_sec > 0 ? cfg.duration_sec : 15;
+                if (cfg.duration_sec <= 0) {
+                    printf("[demo] headless 需要正的 --duration；使用 %d 秒\n", duration);
+                }
+                const auto t0 = std::chrono::steady_clock::now();
+                while (!g_disconnected.load()) {
+                    double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+                    if (elapsed >= duration) break;
+                    usleep(100000);
+                }
+                catcher_stats_t st;
+                memset(&st, 0, sizeof(st));
+                st.size = sizeof(st);
+                catcher_get_stats(c, &st);
+                printf("[demo] 收/解/交=%llu/%llu/%llu 丢=%llu fps=%.2f 码率=%.2fMbps rtt=%u\n",
+                       (unsigned long long)st.received_frames,
+                       (unsigned long long)st.decoded_frames,
+                       (unsigned long long)st.delivered_frames,
+                       (unsigned long long)st.network_dropped_frames,
+                       st.fps, st.video_mbps, st.rtt_ms);
+                rc = catcher_stop(c);
+                printf("[demo] catcher_stop rc=%d\n", rc);
+                if (g_disconnected.load() && cfg.auto_reconnect && attempt < 5) {
+                    ++attempt;
+                    int backoff = attempt * 2 > 10 ? 10 : attempt * 2;
+                    printf("[demo] 对端断开，%d 秒后重连…\n", backoff);
+                    sleep((unsigned)backoff);
+                    continue;
+                }
+                finished = true;
             }
-            const auto t0 = std::chrono::steady_clock::now();
-            while (!g_disconnected.load()) {
-                double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-                if (elapsed >= duration) break;
-                usleep(100000);
-            }
-            catcher_stats_t st;
-            memset(&st, 0, sizeof(st));
-            st.size = sizeof(st);
-            catcher_get_stats(c, &st);
-            printf("[demo] 收/解/交=%llu/%llu/%llu 丢=%llu fps=%.2f 码率=%.2fMbps rtt=%u\n",
-                   (unsigned long long)st.received_frames,
-                   (unsigned long long)st.decoded_frames,
-                   (unsigned long long)st.delivered_frames,
-                   (unsigned long long)st.network_dropped_frames,
-                   st.fps, st.video_mbps, st.rtt_ms);
-            rc = catcher_stop(c);
-            printf("[demo] catcher_stop rc=%d\n", rc);
+            if (round_rc != 0) break;
             if (cfg.reuse_gap_sec > 0 && r + 1 < reuse) sleep((unsigned)cfg.reuse_gap_sec);
         }
         if (cfg.release_on_exit) catcher_release_machine(c);
