@@ -509,10 +509,10 @@ void UiRenderMetal::render_tick()
         if (f.gpu && pb) {
             full_range = (CVPixelBufferGetPixelFormatType(pb) ==
                           kCVPixelFormatType_420YpCbCr8BiPlanarFullRange);
-            CFTypeRef att = nullptr;
-            if (CVBufferGetAttachment(pb, kCVImageBufferYCbCrMatrixKey, &att) == kCVReturnSuccess &&
-                att != nullptr) {
+            CFTypeRef att = CVBufferCopyAttachment(pb, kCVImageBufferYCbCrMatrixKey, nullptr);
+            if (att != nullptr) {
                 if (CFEqual(att, kCVImageBufferYCbCrMatrix_ITU_R_709_2)) rec709 = true;
+                CFRelease(att);
             }
         }
         if (rec709) {

@@ -2,6 +2,7 @@
 #include "demo_config.h"
 
 #include <mach-o/dyld.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 #include <cstdlib>

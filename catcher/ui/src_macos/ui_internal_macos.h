@@ -221,6 +221,7 @@ private:
     Frame latest_;
     bool  have_latest_ = false;
 
+    std::atomic<bool> overlay_enabled_{false};
     std::mutex overlay_mu_;
     std::vector<uint8_t> overlay_pending_;
     int  overlay_pending_w_ = 0;

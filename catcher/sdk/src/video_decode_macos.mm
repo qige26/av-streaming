@@ -576,7 +576,7 @@ int VideoDecoder::start(int videoFormat, int width, int height, int frameRate,
             p->hardware = false;
             hwReason = "VideoToolbox 解码器打不开";
         }
-        else if (p->hardware && !p->hwFormatSelected) {
+        else if (!p->hwFormatSelected) {
             hwReason = "VideoToolbox 未提供 AV_PIX_FMT_VIDEOTOOLBOX 输出";
             p->hardware = false;
         }

@@ -176,7 +176,9 @@ target_link_libraries(catcher_ui PRIVATE
     "-framework CoreGraphics"
     "-framework CoreAudio"
     "-framework AudioToolbox"
+    "-framework AudioUnit"
     "-framework CoreText"
+    "-framework CoreFoundation"
     "-framework GameController"
     "-framework Foundation"
 )

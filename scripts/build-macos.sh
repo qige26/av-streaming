@@ -21,9 +21,11 @@ cmake --build "$ROOT/build/macos"
 ctest --test-dir "$ROOT/build/macos" --output-on-failure
 bash "$ROOT/scripts/check-exports-macos.sh" "$ROOT/build/macos"
 
-"$ROOT/build/macos/bin/catcher-demo" --headless --help >/dev/null
-"$ROOT/build/macos/bin/catcher-sample" --help >/dev/null
-if "$ROOT/build/macos/bin/catcher-demo" --headless --definitely-unknown >/dev/null 2>&1; then
+DEMO="$ROOT/build/macos/bin/catcher-demo.app/Contents/MacOS/catcher-demo"
+SAMPLE="$ROOT/build/macos/bin/catcher-sample.app/Contents/MacOS/catcher-sample"
+"$DEMO" --headless --help >/dev/null
+"$SAMPLE" --help >/dev/null
+if "$DEMO" --headless --definitely-unknown >/dev/null 2>&1; then
   echo "[build] ❌ 未知参数应返回非 0" >&2; exit 1
 fi
 echo "[build] PASS"
