@@ -429,14 +429,43 @@ void windowed_event_cb(catcher_ui_t* ui, const catcher_ui_event_t* ev, void*)
     }
 }
 
-struct TimerArg { catcher_ui_t* ui; int seconds; };
-void* windowed_timer(void* p)
-{
-    TimerArg* a = (TimerArg*)p;
-    sleep((unsigned)a->seconds);
-    catcher_ui_request_quit(a->ui);
-    return nullptr;
-}
+// 可取消的 --duration 定时器：窗口提前关闭时不能在 ui 销毁后还在栈上引用它。
+class WindowedTimer {
+public:
+    WindowedTimer(catcher_ui_t* ui, int seconds) : ui_(ui), seconds_(seconds) {}
+    ~WindowedTimer() { stop(); }
+    void start()
+    {
+        if (seconds_ <= 0) return;
+        thread_ = std::thread([this] {
+            std::unique_lock<std::mutex> lk(mu_);
+            if (cv_.wait_for(lk, std::chrono::seconds(seconds_),
+                             [this] { return cancel_; })) {
+                return;
+            }
+            auto* ui = ui_;
+            lk.unlock();
+            if (ui != nullptr) catcher_ui_request_quit(ui);
+        });
+    }
+    void stop()
+    {
+        {
+            std::lock_guard<std::mutex> g(mu_);
+            cancel_ = true;
+        }
+        cv_.notify_all();
+        if (thread_.joinable()) thread_.join();
+    }
+
+private:
+    catcher_ui_t* ui_ = nullptr;
+    int seconds_ = 0;
+    std::mutex mu_;
+    std::condition_variable cv_;
+    bool cancel_ = false;
+    std::thread thread_;
+};
 
 int run_windowed(DemoConfig& cfg)
 {
@@ -458,17 +487,11 @@ int run_windowed(DemoConfig& cfg)
     if (cfg.stats_overlay) catcher_ui_set_stats_overlay(ui, 1);
     catcher_ui_start(ui);
 
-    pthread_t th;
-    pthread_attr_t attr;
-    TimerArg targ = { ui, cfg.duration_sec };
-    if (cfg.duration_sec > 0) {
-        pthread_attr_init(&attr);
-        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-        pthread_create(&th, &attr, windowed_timer, &targ);
-        pthread_attr_destroy(&attr);
-    }
+    WindowedTimer timer(ui, cfg.duration_sec);
+    timer.start();
 
     catcher_ui_run(ui);
+    timer.stop();
     cancel_reconnect_wait();
     catcher_ui_stop(ui);
     catcher_ui_destroy(ui);

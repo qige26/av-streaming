@@ -196,6 +196,8 @@ bool UiRenderMetal::init()
         cm_cache_ = (void*)cache;
         pipeline_video_ = ui_retain_obj(pv);
         pipeline_overlay_ = ui_retain_obj(po);
+        // CAMetalLayer 默认 device 是 nil；不设置的话 nextDrawable 拿不到可绘制对象。
+        [(__bridge CAMetalLayer*)layer_ setDevice:dev];
     }
 
     pipeline_state_.store(kStateReady);
@@ -222,11 +224,6 @@ void UiRenderMetal::render(const catcher_frame_t* frame)
         return;
     }
     if (frame->width <= 0 || frame->height <= 0) return;
-
-    have_last_frame_.store(true);
-    last_frame_width_.store(frame->width);
-    last_frame_height_.store(frame->height);
-    last_frame_gpu_.store(frame->format == CATCHER_FMT_CVPIXELBUFFER);
 
     Frame nf;
     nf.valid = true;
@@ -259,6 +256,11 @@ void UiRenderMetal::render(const catcher_frame_t* frame)
                         uvsrc + (size_t)r * uv_stride, (size_t)frame->width);
         }
     }
+
+    have_last_frame_.store(true);
+    last_frame_width_.store(frame->width);
+    last_frame_height_.store(frame->height);
+    last_frame_gpu_.store(frame->format == CATCHER_FMT_CVPIXELBUFFER);
 
     std::lock_guard<std::mutex> lock(frame_mu_);
     if (have_latest_ && latest_.valid) {
@@ -441,15 +443,18 @@ void UiRenderMetal::render_tick()
             pb = (CVPixelBufferRef)f.pb;
             f.pb = nullptr; // 所有权转给 completion handler
             CVMetalTextureCacheRef cache = (CVMetalTextureCacheRef)cm_cache_;
-            const size_t pbW = CVPixelBufferGetWidth(pb);
-            const size_t pbH = CVPixelBufferGetHeight(pb);
+            const size_t yW = CVPixelBufferGetWidthOfPlane(pb, 0);
+            const size_t yH = CVPixelBufferGetHeightOfPlane(pb, 0);
+            const size_t uvW = CVPixelBufferGetWidthOfPlane(pb, 1);
+            const size_t uvH = CVPixelBufferGetHeightOfPlane(pb, 1);
             CVReturn r1 = CVMetalTextureCacheCreateTextureFromImage(
                 kCFAllocatorDefault, cache, pb, nullptr, MTLPixelFormatR8Unorm,
-                pbW, pbH, 0, &cvY);
+                yW, yH, 0, &cvY);
             CVReturn r2 = CVMetalTextureCacheCreateTextureFromImage(
                 kCFAllocatorDefault, cache, pb, nullptr, MTLPixelFormatRG8Unorm,
-                pbW, pbH, 1, &cvUV);
-            if (r1 == kCVReturnSuccess && r2 == kCVReturnSuccess && cvY && cvUV) {
+                uvW, uvH, 1, &cvUV);
+            if (r1 == kCVReturnSuccess && r2 == kCVReturnSuccess && cvY && cvUV &&
+                yW > 0 && yH > 0) {
                 texY = CVMetalTextureGetTexture(cvY);
                 texUV = CVMetalTextureGetTexture(cvUV);
             }
@@ -462,8 +467,8 @@ void UiRenderMetal::render_tick()
                 release_frame(f);
                 return;
             }
-            uv_scale_w = (double)f.width / (double)pbW;
-            uv_scale_h = (double)f.height / (double)pbH;
+            uv_scale_w = (double)f.width / (double)yW;
+            uv_scale_h = (double)f.height / (double)yH;
         }
         else {
             if (!ensure_cpu_textures(f.width, f.height)) {
@@ -532,6 +537,22 @@ void UiRenderMetal::render_tick()
         else {
             u.y_mul = 255.0f / 219.0f; u.y_add = -16.0f / 255.0f;
             u.c_mul = 255.0f / 224.0f; u.c_add = -128.0f / 255.0f;
+        }
+
+        // 与上游 Moonlight 一样显式设置 layer 色域，避免在 P3 屏幕上把
+        // Rec.601/709 的 RGB 数值直接当原生色域显示造成偏色。
+        const int want_cs = rec709 ? 2 : 1;
+        if (layer_colorspace_kind_ != want_cs) {
+            CGColorSpaceRef cs = CGColorSpaceCreateWithName(
+                rec709 ? kCGColorSpaceITUR_709 : kCGColorSpaceSRGB);
+            if (cs) {
+                layer.colorspace = cs;
+                if (layer_colorspace_ != nullptr) {
+                    CGColorSpaceRelease((CGColorSpaceRef)layer_colorspace_);
+                }
+                layer_colorspace_ = (void*)cs;
+                layer_colorspace_kind_ = want_cs;
+            }
         }
 
         [enc setRenderPipelineState:(__bridge id<MTLRenderPipelineState>)pipeline_video_];
@@ -611,6 +632,12 @@ void UiRenderMetal::shutdown()
     release_metal_locked();
 
     pipeline_state_.store(kStateNotStarted);
+    if (layer_colorspace_ != nullptr) {
+        if (layer_ != nullptr) [(__bridge CAMetalLayer*)layer_ setColorspace:nullptr];
+        CGColorSpaceRelease((CGColorSpaceRef)layer_colorspace_);
+        layer_colorspace_ = nullptr;
+    }
+    layer_colorspace_kind_ = 0;
     dropped_before_ready_.store(0);
     frames_rendered_.store(0);
     frames_dropped_while_ready_.store(0);

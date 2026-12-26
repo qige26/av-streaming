@@ -238,6 +238,9 @@ private:
     std::atomic<int>      last_frame_height_{0};
     std::atomic<bool>     last_frame_gpu_{false};
     std::atomic<uint64_t> frames_dropped_while_ready_{0};
+    // 0 = 未设置，1 = sRGB（Rec.601），2 = ITU-R 709
+    int layer_colorspace_kind_ = 0;
+    void* layer_colorspace_ = nullptr; // CGColorSpaceRef（我们自己持有一份引用）
 
     mutable std::mutex state_mu_;
     bool has_video_rect_ = false;
@@ -275,6 +278,9 @@ private:
 
     std::atomic<bool> ok_{false};
     std::atomic<bool> failed_{false};
+    std::atomic<uint32_t> opened_device_id_{0};
+    std::atomic<bool> device_changed_notified_{false};
+    std::atomic<uint32_t> push_count_{0};
     bool started_ = false;
     uint32_t channels_ = 0;
     uint32_t rate_ = 0;
@@ -407,6 +413,7 @@ struct catcher_ui {
     std::atomic<bool> stats_overlay{false};
     std::atomic<bool> quit_requested{false};
     bool run_active = false;                 // 主线程
+    bool start_fullscreen_pending = false;   // 主线程：create 后等 run/pump 激活应用再切
     std::chrono::steady_clock::time_point last_stats_tick {};
     void* app_delegate_ = nullptr;           // UiMacAppDelegate*（retained）
     void* old_app_delegate_ = nullptr;       // run 前的 NSApp.delegate（unretained）

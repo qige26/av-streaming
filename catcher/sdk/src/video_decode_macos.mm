@@ -75,8 +75,8 @@ struct VideoDecoder::Impl {
     int   originalHeight = 0;
     int   videoFormat = 0;
     int   frameRate = 0;
-    bool  started = false;
-    bool  hardware = false;
+    std::atomic<bool> started{false};
+    std::atomic<bool> hardware{false};
     // get_format 是否真的选中了 AV_PIX_FMT_VIDEOTOOLBOX（否则说明走到了软格式）
     bool  hwFormatSelected = false;
     /// 硬解不可用/回退软解原因（字符串字面量或静态串，生命周期覆盖会话）。
@@ -102,12 +102,12 @@ VideoDecoder::~VideoDecoder()
     delete m_p;
 }
 
-bool VideoDecoder::isHardwareAccelerated() const { return m_p->hardware; }
+bool VideoDecoder::isHardwareAccelerated() const { return m_p->hardware.load(); }
 
 int VideoDecoder::hardwareDecodeState() const
 {
-    if (!m_p->started) return 0;
-    return m_p->hardware ? 1 : 2;
+    if (!m_p->started.load()) return 0;
+    return m_p->hardware.load() ? 1 : 2;
 }
 
 const char* VideoDecoder::hardwareFallbackReason() const { return m_p->hwFallbackReason; }
@@ -507,6 +507,33 @@ static void receive_frames(VideoDecoder::Impl* p)
             }
         }
 
+        // 硬解帧只承诺 NV12 双平面 8bit（420v/420f）；实际输出不符合时不能
+        // 伪装成 CATCHER_FMT_CVPIXELBUFFER，按运行期硬解失败回退软解。
+        if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
+            CVPixelBufferRef pb = reinterpret_cast<CVPixelBufferRef>(frame->data[3]);
+            const OSType fmt = (pb != nullptr) ? CVPixelBufferGetPixelFormatType(pb) : 0;
+            const size_t planes = (pb != nullptr) ? CVPixelBufferGetPlaneCount(pb) : 0;
+            if (pb == nullptr || planes != 2 || !isSupportedCvPixelFormat(fmt)) {
+                CAT_LOG_WARN("VideoToolbox 输出不是受支持的 NV12（planes=%zu fmt=0x%x）",
+                             planes, static_cast<unsigned>(fmt));
+                if (p->hardware.load() && !p->fallbackAttempted) {
+                    p->fallbackAttempted = true;
+                    if (reopen_software(p)) {
+                        av_frame_unref(frame);
+                        break;
+                    }
+                }
+                if (++p->consecutiveFailedDecodes >= kMaxConsecutiveFailedDecodes) {
+                    CAT_LOG_ERROR("连续 %d 次输出不支持的像素格式，停止解码线程",
+                                  p->consecutiveFailedDecodes);
+                    p->shouldQuit.store(true);
+                }
+                LiRequestIdrFrame();
+                av_frame_unref(frame);
+                break;
+            }
+        }
+
         AVFrame* out = frame;
         if (frame->format != AV_PIX_FMT_VIDEOTOOLBOX) {
             out = to_nv12(p, frame);
@@ -585,6 +612,7 @@ int VideoDecoder::start(int videoFormat, int width, int height, int frameRate,
     if (!p->hardware) {
         CAT_LOG_WARN("硬解不可用（%s），回退软解", hwReason != nullptr ? hwReason : "未知原因");
         close_codec(p);
+        if (p->hwDeviceCtx != nullptr) av_buffer_unref(&p->hwDeviceCtx);
         p->hwFallbackReason = hwReason != nullptr ? hwReason : "VideoToolbox 不可用";
         const char* swReason = nullptr;
         int rc = open_codec(p, codec, false, &swReason);
@@ -606,7 +634,7 @@ int VideoDecoder::start(int videoFormat, int width, int height, int frameRate,
                  p->hardware ? "硬解" : "软解", width, height, frameRate);
     p->shouldQuit.store(false);
     p->threadRunning.store(true);
-    p->started = true;
+    p->started.store(true);
     p->thread = std::thread([this] { decoderThreadProc(); });
     return CATCHER_OK;
 }
@@ -614,7 +642,7 @@ int VideoDecoder::start(int videoFormat, int width, int height, int frameRate,
 void VideoDecoder::stop()
 {
     Impl* p = m_p;
-    p->started = false;
+    p->started.store(false);
     if (p->threadRunning.load()) {
         p->shouldQuit.store(true);
         LiWakeWaitForVideoFrame();

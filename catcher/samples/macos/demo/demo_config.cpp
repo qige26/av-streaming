@@ -57,6 +57,9 @@ std::string demo_default_config_path()
         // .app/Contents/MacOS/exe -> Contents/Resources/config/catcher.conf
         std::string rsrc = p + "../Resources/config/catcher.conf";
         if (file_exists(rsrc)) return rsrc;
+        // dist/macOS/app/catcher-demo.app/Contents/MacOS/exe -> dist/macOS/config/catcher.conf
+        std::string dist_cfg = p + "../../../../config/catcher.conf";
+        if (file_exists(dist_cfg)) return dist_cfg;
         std::string local = p + "config/catcher.conf";
         if (file_exists(local)) return local;
         return local;

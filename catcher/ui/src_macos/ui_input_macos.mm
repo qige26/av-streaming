@@ -139,6 +139,15 @@ bool UiInputMac::handle_event(catcher_ui* ui, void* nsevent)
 
     const NSEventType type = ev.type;
     const NSEventModifierFlags flags = ev.modifierFlags;
+    const NSEventModifierFlags flag_bits =
+        flags & NSEventModifierFlagDeviceIndependentFlagsMask;
+
+    // Cmd+Q 交给 AppKit 菜单 / NSApplicationDelegate 走 terminate:，不要发给主机。
+    if ((flag_bits & NSEventModifierFlagCommand) &&
+        !(flag_bits & (NSEventModifierFlagControl | NSEventModifierFlagOption)) &&
+        ev.keyCode == 12) {
+        return false;
+    }
 
     switch (type) {
     case NSEventTypeKeyDown: {
@@ -163,18 +172,18 @@ bool UiInputMac::handle_event(catcher_ui* ui, void* nsevent)
         const uint16_t kvk = ev.keyCode;
         const uint16_t vk = mac_keymap_vk(kvk);
         if (vk == 0) return true;
-        bool pressed = false;
         switch (kvk) {
-        case 56: case 60: pressed = (flags & NSEventModifierFlagShift) != 0; break;
-        case 59: case 62: pressed = (flags & NSEventModifierFlagControl) != 0; break;
-        case 58: case 61: pressed = (flags & NSEventModifierFlagOption) != 0; break;
-        case 55: case 54: pressed = (flags & NSEventModifierFlagCommand) != 0; break;
-        case 57: pressed = (flags & NSEventModifierFlagCapsLock) != 0; break;
-        default: return true;
+        case 56: case 60: case 59: case 62: case 58: case 61:
+        case 55: case 54: case 57:
+            break;
+        default:
+            return true;
         }
-        if (pressed != down_[vk & 0xFF]) {
-            send_key(vk, pressed ? CATCHER_ACTION_PRESS : CATCHER_ACTION_RELEASE, 0);
-        }
+        // 左右修饰键共用 NSEventModifierFlag；同时按左右 Shift 时只看标志位
+        // 会把先松开的那一侧当成仍按下。flagsChanged 的 keyCode 指明的就是
+        // 变化的那一侧，按本库记录的按下状态翻转即可。
+        const bool pressed = !down_[vk & 0xFF];
+        send_key(vk, pressed ? CATCHER_ACTION_PRESS : CATCHER_ACTION_RELEASE, 0);
         return true;
     }
     default:
@@ -182,10 +191,18 @@ bool UiInputMac::handle_event(catcher_ui* ui, void* nsevent)
     }
 
     if (client_ == nullptr) return true;
-    if (is_mouse_down_event(type) && ![win isKeyWindow]) {
-        // 首次点击激活窗口：吞掉这次左键（避免主机收到无配对的按下）。
-        [win makeKeyAndOrderFront:nil];
-        return true;
+    if (is_mouse_down_event(type)) {
+        const bool key = [win isKeyWindow];
+        const bool want_capture = (type == NSEventTypeLeftMouseDown) &&
+                                  !ui->window.cursor_captured() &&
+                                  !ui->mouse_absolute.load();
+        if (!key || want_capture) {
+            // 首次点击激活窗口；相对模式下同时进入光标捕获（吞掉这次点击，
+            // 与 Windows WM_LBUTTONDOWN 的首击捕获语义一致）。
+            [win makeKeyAndOrderFront:nil];
+            if (want_capture) ui->window.set_cursor_captured(true);
+            return true;
+        }
     }
     if (![win isKeyWindow]) return true;
 

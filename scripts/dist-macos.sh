@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# dist-macos.sh — 产出 dist/macos（dylib/头文件/.app/配置样例/README），ad-hoc 签名
+# dist-macos.sh — 产出 dist/macOS（dylib/头文件/.app/配置样例/README），ad-hoc 签名
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="${BUILD_DIR:-$ROOT/build/macos}"
-DIST="$ROOT/dist/macos"
+DIST="$ROOT/dist/macOS"
 DYLIB_NAMES="libavcodec.62.dylib libavutil.60.dylib libswscale.9.dylib libcrypto.3.dylib libssl.3.dylib libopus.0.dylib"
 
 if [[ ! -f "$BUILD/lib/libcatcher.dylib" ]]; then
@@ -23,6 +23,8 @@ done
 cp "$ROOT/catcher/samples/macos/demo/catcher.conf.example" "$DIST/config/"
 if [[ -f "$ROOT/docs/macOS-SDK-接入指南.md" ]]; then
   cp "$ROOT/docs/macOS-SDK-接入指南.md" "$DIST/README.md"
+elif [[ -f "$ROOT/catcher/macos/README.md" ]]; then
+  cp "$ROOT/catcher/macos/README.md" "$DIST/README.md"
 fi
 
 normalize_dylib() {

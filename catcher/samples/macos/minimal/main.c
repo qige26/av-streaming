@@ -7,10 +7,12 @@
 #include "catcher_ui.h"
 #include "catcher_ui_macos.h"
 
+#include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 static void usage(const char* argv0)
@@ -56,12 +58,31 @@ static void on_event(catcher_ui_t* ui, const catcher_ui_event_t* ev, void* user)
     }
 }
 
-struct TimerArg { catcher_ui_t* ui; int seconds; };
+struct TimerArg {
+    catcher_ui_t* ui;
+    int seconds;
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    int cancel;
+};
 static void* timer_thread(void* p)
 {
     struct TimerArg* a = (struct TimerArg*)p;
-    sleep((unsigned)a->seconds);
-    catcher_ui_request_quit(a->ui);
+    struct timespec deadline;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += a->seconds;
+
+    int fire = 0;
+    pthread_mutex_lock(&a->mu);
+    while (!a->cancel) {
+        int rc = pthread_cond_timedwait(&a->cv, &a->mu, &deadline);
+        if (rc == ETIMEDOUT) {
+            if (!a->cancel) fire = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&a->mu);
+    if (fire) catcher_ui_request_quit(a->ui);
     return NULL;
 }
 
@@ -119,15 +140,34 @@ int main(int argc, char** argv)
     catcher_ui_set_event_cb(ui, on_event, NULL);
     catcher_ui_start(ui);
 
-    struct TimerArg targ = { ui, seconds };
+    struct TimerArg targ;
+    memset(&targ, 0, sizeof(targ));
+    targ.ui = ui;
+    targ.seconds = seconds;
     pthread_t th;
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    if (seconds > 0) pthread_create(&th, &attr, timer_thread, &targ);
-    pthread_attr_destroy(&attr);
+    int timer_started = 0;
+    if (seconds > 0) {
+        pthread_mutex_init(&targ.mu, NULL);
+        pthread_cond_init(&targ.cv, NULL);
+        if (pthread_create(&th, NULL, timer_thread, &targ) == 0) {
+            timer_started = 1;
+        }
+        else {
+            pthread_cond_destroy(&targ.cv);
+            pthread_mutex_destroy(&targ.mu);
+        }
+    }
 
     catcher_ui_run(ui);
+    if (timer_started) {
+        pthread_mutex_lock(&targ.mu);
+        targ.cancel = 1;
+        pthread_cond_broadcast(&targ.cv);
+        pthread_mutex_unlock(&targ.mu);
+        pthread_join(th, NULL);
+        pthread_cond_destroy(&targ.cv);
+        pthread_mutex_destroy(&targ.mu);
+    }
     catcher_ui_stop(ui);
     catcher_ui_destroy(ui);
     return 0;

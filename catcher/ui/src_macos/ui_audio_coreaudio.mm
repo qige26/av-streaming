@@ -20,8 +20,9 @@ namespace {
 
 constexpr uint32_t kRingMs = 200;
 
-uint32_t default_output_channels()
+uint32_t default_output_channels(AudioDeviceID* out_device = nullptr)
 {
+    if (out_device != nullptr) *out_device = kAudioObjectUnknown;
     AudioObjectPropertyAddress dev_addr = {
         kAudioHardwarePropertyDefaultOutputDevice,
         kAudioObjectPropertyScopeGlobal,
@@ -33,6 +34,7 @@ uint32_t default_output_channels()
                                    &size, &device) != noErr || device == kAudioObjectUnknown) {
         return 0;
     }
+    if (out_device != nullptr) *out_device = (AudioDeviceID)device;
 
     AudioObjectPropertyAddress cfg_addr = {
         kAudioDevicePropertyStreamConfiguration,
@@ -143,8 +145,9 @@ void UiAudioCoreAudio::open_and_start(uint32_t channels, uint32_t sample_rate)
     };
 
     AudioComponentInstance unit = nullptr;
+    AudioDeviceID opened_device = kAudioObjectUnknown;
     bool ok = [&]() -> bool {
-        const uint32_t max_ch = default_output_channels();
+        const uint32_t max_ch = default_output_channels(&opened_device);
         if (max_ch == 0) {
             note("没有默认播放设备（CoreAudio 默认输出不可用）");
             return false;
@@ -226,6 +229,7 @@ void UiAudioCoreAudio::open_and_start(uint32_t channels, uint32_t sample_rate)
 
         unit_ = unit;
         unit = nullptr;
+        opened_device_id_.store((uint32_t)opened_device);
         ok_.store(true);
         std::fprintf(stderr, "[catcher-ui][audio] CoreAudio 已打开：%u 声道 @ %u Hz\n",
                      channels, sample_rate);
@@ -244,6 +248,20 @@ void UiAudioCoreAudio::push(const float* interleaved, uint32_t frames,
                             uint32_t channels, uint32_t sample_rate)
 {
     if (interleaved == nullptr || frames == 0 || channels == 0) return;
+
+    // 默认输出设备中途变化/消失：不静默继续（也不降混），按契约报 AUDIO_FAILED 一次。
+    // 每 ~0.6 秒查一次即可，避免在每个音频包上都打 CoreAudio HAL。
+    if (ok_.load() && ((push_count_.fetch_add(1) & 31u) == 0)) {
+        AudioDeviceID current = kAudioObjectUnknown;
+        const uint32_t cur_ch = default_output_channels(&current);
+        const uint32_t opened = opened_device_id_.load();
+        if (cur_ch == 0 || opened == 0 || (uint32_t)current != opened) {
+            if (!device_changed_notified_.exchange(true) && on_error) {
+                on_error(cur_ch == 0 ? "默认输出设备已消失（无可用播放设备）"
+                                     : "默认输出设备已变化——音频未自动重开，不静默降混");
+            }
+        }
+    }
 
     if (!started_) {
         started_ = true;
@@ -311,5 +329,8 @@ void UiAudioCoreAudio::stop()
         read_pos_ = write_pos_ = count_ = 0;
     }
     failed_.store(false);
+    opened_device_id_.store(0);
+    device_changed_notified_.store(false);
+    push_count_.store(0);
     started_ = false;
 }

@@ -490,7 +490,9 @@ extern "C" int catcher_ui_create(const catcher_ui_config_t* cfg, catcher_ui_t** 
             }
 
             ui->window.show();
-            if (cfg->start_fullscreen != 0) ui->window.set_fullscreen(true);
+            // 应用还没激活/activationPolicy 未设为 Regular 时 toggleFullScreen 可能不生效；
+            // 记下来在 run 激活后（或 pump 首次调用时）再切。
+            ui->start_fullscreen_pending = (cfg->start_fullscreen != 0);
 
             const int32_t mm = cfg->mouse_absolute ? 1 : 0;
             ui_emit(ui, CATCHER_UI_EV_MOUSE_MODE, &mm, sizeof(mm));
@@ -563,6 +565,30 @@ extern "C" int catcher_ui_run(catcher_ui_t* ui)
     @autoreleasepool {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         [NSApp activateIgnoringOtherApps:YES];
+        if (ui->start_fullscreen_pending) {
+            ui->start_fullscreen_pending = false;
+            ui->window.set_fullscreen(true);
+        }
+
+        // 没有菜单栏时 Cmd+Q 到不了 applicationShouldTerminate:（会被当普通
+        // 按键送给主机）。run 模式安装一个最小应用菜单，退出时恢复原菜单。
+        NSMenu* old_main_menu = [NSApp mainMenu];
+        const bool install_menu = (old_main_menu == nil);
+        if (install_menu) {
+            NSMenu* menubar = [[NSMenu alloc] init];
+            NSMenuItem* app_item = [[NSMenuItem alloc] init];
+            [menubar addItem:app_item];
+            NSString* name = [[NSProcessInfo processInfo] processName];
+            NSMenu* app_menu = [[NSMenu alloc] initWithTitle:name];
+            NSMenuItem* quit_item =
+                [[NSMenuItem alloc] initWithTitle:[@"Quit " stringByAppendingString:name]
+                                          action:@selector(terminate:)
+                                   keyEquivalent:@"q"];
+            [app_menu addItem:quit_item];
+            [app_item setSubmenu:app_menu];
+            [NSApp setMainMenu:menubar];
+        }
+
         ui->old_app_delegate_ = (__bridge void*)[NSApp delegate];
         [NSApp setDelegate:(__bridge id)ui->app_delegate_];
         ui->app_delegate_installed_ = true;
@@ -574,6 +600,9 @@ extern "C" int catcher_ui_run(catcher_ui_t* ui)
         [NSApp setDelegate:(__bridge id)ui->old_app_delegate_];
         ui->old_app_delegate_ = nullptr;
         ui->app_delegate_installed_ = false;
+        if (install_menu) {
+            [NSApp setMainMenu:old_main_menu];
+        }
     }
     ui_drain_events(ui);
     catcher_ui_render_tick(ui);
@@ -587,6 +616,10 @@ extern "C" int catcher_ui_pump(catcher_ui_t* ui, int32_t timeout_ms)
     if (![NSThread isMainThread]) return CATCHER_UI_ERR_MAIN_THREAD;
 
     @autoreleasepool {
+        if (ui->start_fullscreen_pending) {
+            ui->start_fullscreen_pending = false;
+            ui->window.set_fullscreen(true);
+        }
         ui_drain_events(ui);
         NSDate* until = (timeout_ms > 0)
                             ? [NSDate dateWithTimeIntervalSinceNow:(NSTimeInterval)timeout_ms / 1000.0]
@@ -793,6 +826,7 @@ extern "C" int catcher_ui_get_cursor_captured(const catcher_ui_t* ui, int32_t* o
 extern "C" int catcher_ui_set_mouse_mode(catcher_ui_t* ui, int32_t absolute)
 {
     if (ui == nullptr) return CATCHER_ERR_INVALID_ARG;
+    ui->mouse_absolute.store(absolute != 0);
     ui_apply_mouse_mode(ui, absolute != 0);
     return CATCHER_OK;
 }
@@ -807,6 +841,7 @@ extern "C" int catcher_ui_get_mouse_mode(const catcher_ui_t* ui, int32_t* out_ab
 extern "C" int catcher_ui_set_stats_overlay(catcher_ui_t* ui, int32_t on)
 {
     if (ui == nullptr) return CATCHER_ERR_INVALID_ARG;
+    ui->stats_overlay.store(on != 0);
     ui_apply_stats_overlay(ui, on != 0);
     return CATCHER_OK;
 }
