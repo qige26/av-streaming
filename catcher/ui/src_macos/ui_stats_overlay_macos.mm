@@ -86,10 +86,9 @@ bool rasterize_rgba(const std::string& text, int font_px, StatsOverlayMac::Image
         CGContextSetRGBFillColor(ctx, 0.0, 0.0, 0.0, 0.2);
         CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
 
-        // 翻成左上原点绘制文本，使位图第 0 行是顶部（Metal 纹理 UV 直接对应）。
+        // CGBitmapContext 本身是左下原点、位图第 0 行是顶部（Metal 纹理 UV 直接对应）；
+        // 不要再翻转 CTM，否则 CoreText 字形会上下颠倒。
         CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
-        CGContextTranslateCTM(ctx, 0, (CGFloat)h);
-        CGContextScaleCTM(ctx, 1.0, -1.0);
 
         CGPathRef path = CGPathCreateWithRect(CGRectMake(pad, pad, w - pad * 2, h - pad * 2), nullptr);
         CTFrameRef frame = CTFramesetterCreateFrame(fs, CFRangeMake(0, 0), path, nullptr);
