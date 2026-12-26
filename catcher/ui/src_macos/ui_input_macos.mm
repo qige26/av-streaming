@@ -151,8 +151,8 @@ bool UiInputMac::handle_event(catcher_ui* ui, void* nsevent)
 
     switch (type) {
     case NSEventTypeKeyDown: {
-        if (handle_hotkey(ui, ev.keyCode, flags)) return true;
         if (ev.isARepeat) return true; // 主机的 Sunshine 自己做按键重复，这里丢弃
+        if (handle_hotkey(ui, ev.keyCode, flags)) return true;
         const uint16_t vk = mac_keymap_vk(ev.keyCode);
         if (vk != 0 && !down_[vk & 0xFF]) {
             const uint8_t mods = mac_keymap_modifier_bit(vk) ? 0 : current_modifiers(flags);

@@ -672,6 +672,7 @@ extern "C" int catcher_ui_stop(catcher_ui_t* ui)
     if (ui == nullptr) return CATCHER_ERR_INVALID_ARG;
     if (ui->running.load() == 0) {
         ui->gamepad.stop();
+        ui_flush_input(ui);
         return CATCHER_ERR_NOT_STARTED;
     }
 
@@ -679,6 +680,7 @@ extern "C" int catcher_ui_stop(catcher_ui_t* ui)
     if (ui->start_thread.joinable()) ui->start_thread.join();
     if (ui->running.load() == 0) {
         ui->gamepad.stop();
+        ui_flush_input(ui);
         return CATCHER_ERR_NOT_STARTED;
     }
 
