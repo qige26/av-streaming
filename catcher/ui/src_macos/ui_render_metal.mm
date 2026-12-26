@@ -606,6 +606,9 @@ void UiRenderMetal::render_tick()
             if (pb) CFRelease(pb);
         }
         [cb commit];
+        // CPU 路径的 Y/UV 纹理是复用的；不等上一帧命令缓冲完成就 replaceRegion
+        // 会让 GPU 读到下一帧的数据。软解回退路径才走这里，同步等待可接受。
+        if (!f.gpu) [cb waitUntilCompleted];
         ++frames_rendered_;
         release_frame(f);
     }

@@ -96,13 +96,17 @@ void UiInputGamepadMac::init_watcher()
         return;
     }
     if (observer_connect_ != nullptr) return;
+    if (!alive_) alive_ = std::make_shared<std::atomic<bool>>(true);
+    alive_->store(true);
 
     UiInputGamepadMac* self = this;
+    auto alive = alive_;
     id t1 = [[NSNotificationCenter defaultCenter]
         addObserverForName:GCControllerDidConnectNotification
                     object:nil
                      queue:[NSOperationQueue mainQueue]
                 usingBlock:^(NSNotification* note) {
+                    if (!alive->load()) return;
                     GCController* c = (GCController*)note.object;
                     if (c && self) self->on_controller_connected((__bridge void*)c);
                 }];
@@ -111,6 +115,7 @@ void UiInputGamepadMac::init_watcher()
                     object:nil
                      queue:[NSOperationQueue mainQueue]
                 usingBlock:^(NSNotification* note) {
+                    if (!alive->load()) return;
                     GCController* c = (GCController*)note.object;
                     if (c && self) self->on_controller_disconnected((__bridge void*)c);
                 }];
@@ -125,6 +130,7 @@ void UiInputGamepadMac::init_watcher()
 void UiInputGamepadMac::shutdown()
 {
     stop();
+    if (alive_) alive_->store(false);
     if (ui_on_main_thread()) {
         if (observer_connect_) {
             [[NSNotificationCenter defaultCenter] removeObserver:(__bridge id)observer_connect_];
@@ -210,11 +216,12 @@ void UiInputGamepadMac::on_controller_connected(void* controller_ptr)
     }
 
     UiInputGamepadMac* self = this;
+    auto alive = alive_;
     const int slot_copy = slot;
     gp.valueChangedHandler = ^(GCExtendedGamepad* gamepad, GCControllerElement* element) {
         (void)gamepad;
         (void)element;
-        if (self) self->on_extended_value_changed(slot_copy);
+        if (alive && alive->load() && self) self->on_extended_value_changed(slot_copy);
     };
     on_extended_value_changed(slot);
     UI_LOG_INFO("手柄槽位 %d 接入：%s", slot, c.vendorName ? c.vendorName.UTF8String : "unknown");
