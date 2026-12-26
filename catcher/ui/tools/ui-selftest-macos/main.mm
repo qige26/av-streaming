@@ -129,7 +129,13 @@ int main(int argc, char** argv)
         return 1;
     }
     printf("[selftest] create 成功\n");
-
+    {
+        void* hwnd = NULL;
+        if (catcher_ui_get_hwnd(ui, &hwnd) == CATCHER_OK && hwnd != NULL) {
+            [(__bridge NSWindow*)hwnd makeKeyAndOrderFront:nil];
+        }
+    }
+ 
     [NSApp finishLaunching];
     catcher_ui_set_event_cb(ui, on_event, NULL);
 

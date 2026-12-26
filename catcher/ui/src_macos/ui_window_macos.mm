@@ -196,10 +196,20 @@ bool UiWindowMac::create(const char* title_utf8, int w, int h, int x, int y, cat
 void UiWindowMac::show()
 {
     if (!ns_window_) return;
+    // create 阶段只显示不抢焦点：嵌入模式（pump）由宿主决定什么时候 key；
+    // run 模式在激活应用后再调 make_key_and_order_front()。
+    NSWindow* win = (__bridge NSWindow*)ns_window_;
+    [win orderFront:nil];
+    if (view_) [win makeFirstResponder:(__bridge NSView*)view_];
+    (void)tick_ui_;
+}
+
+void UiWindowMac::make_key_and_order_front()
+{
+    if (!ns_window_) return;
     NSWindow* win = (__bridge NSWindow*)ns_window_;
     [win makeKeyAndOrderFront:nil];
     if (view_) [win makeFirstResponder:(__bridge NSView*)view_];
-    (void)tick_ui_;
 }
 
 void UiWindowMac::destroy()

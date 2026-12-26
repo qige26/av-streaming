@@ -94,6 +94,7 @@ public:
     bool create(const char* title_utf8, int w, int h, int x, int y, catcher_ui* ui_for_tick);
     void destroy();
     void show();
+    void make_key_and_order_front();
     void set_title(const char* utf8);
     void set_content_size(int w, int h);
     void set_position(int x, int y);

@@ -240,6 +240,9 @@ void ui_window_change(catcher_ui* ui, UiWindowMac::Change c)
         break;
     }
     case UiWindowMac::Change::Closed:
+        // 关窗请求也要抬键/松鼠标/放光标（与失焦、stop、destroy 同一处置）。
+        ui->input.release_all();
+        ui->window.set_cursor_captured(false);
         ui_emit(ui, CATCHER_UI_EV_WINDOW_CLOSED, nullptr, 0);
         break;
     case UiWindowMac::Change::QuitRequested:
@@ -385,14 +388,13 @@ void ui_teardown(catcher_ui* ui)
     if (ui->client != nullptr) catcher_cancel_start(ui->client);
     if (ui->start_thread.joinable()) ui->start_thread.join();
 
+    // 手柄 departure 必须在 catcher_stop 之前发，否则会话已停、包会被静默丢掉。
+    ui->gamepad.stop();
     if (ui->client != nullptr && ui->running.load() != 0) {
         ui_flush_input(ui);
         catcher_stop(ui->client);
         ui->running.store(0);
     }
-    // 无论 start 成功与否，手柄线程都可能还在跑；必须在 destroy client 之前停掉
-    // （stop() 还会给仍按着的槽位补发 departure）。
-    ui->gamepad.stop();
     if (ui->client != nullptr) {
         catcher_destroy(ui->client);
         ui->client = nullptr;
@@ -565,6 +567,7 @@ extern "C" int catcher_ui_run(catcher_ui_t* ui)
     @autoreleasepool {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         [NSApp activateIgnoringOtherApps:YES];
+        ui->window.make_key_and_order_front();
         if (ui->start_fullscreen_pending) {
             ui->start_fullscreen_pending = false;
             ui->window.set_fullscreen(true);
@@ -573,7 +576,7 @@ extern "C" int catcher_ui_run(catcher_ui_t* ui)
         // 没有菜单栏时 Cmd+Q 到不了 applicationShouldTerminate:（会被当普通
         // 按键送给主机）。run 模式安装一个最小应用菜单，退出时恢复原菜单。
         NSMenu* old_main_menu = [NSApp mainMenu];
-        const bool install_menu = (old_main_menu == nil);
+        const bool install_menu = (old_main_menu == nil || old_main_menu.numberOfItems == 0);
         if (install_menu) {
             NSMenu* menubar = [[NSMenu alloc] init];
             NSMenuItem* app_item = [[NSMenuItem alloc] init];

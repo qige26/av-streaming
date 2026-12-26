@@ -191,6 +191,12 @@ bool UiInputMac::handle_event(catcher_ui* ui, void* nsevent)
     }
 
     if (client_ == nullptr) return true;
+    if (is_mouse_down_event(type) || type == NSEventTypeScrollWheel) {
+        // 标题栏/边框/关闭按钮不在内容视图里：交回 AppKit 处理，不能当成串流点击
+        // 被首击捕获吞掉（否则相对模式下关不掉窗口也拖不动窗口）。
+        NSPoint hp = [view convertPoint:ev.locationInWindow fromView:nil];
+        if (!NSPointInRect(hp, [view bounds])) return false;
+    }
     if (is_mouse_down_event(type)) {
         const bool key = [win isKeyWindow];
         const bool want_capture = (type == NSEventTypeLeftMouseDown) &&

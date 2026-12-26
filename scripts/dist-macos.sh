@@ -27,6 +27,18 @@ elif [[ -f "$ROOT/catcher/macos/README.md" ]]; then
   cp "$ROOT/catcher/macos/README.md" "$DIST/README.md"
 fi
 
+strip_build_rpaths() {
+  local f="$1"
+  local rp
+  while IFS= read -r rp; do
+    [[ -z "$rp" ]] && continue
+    case "$rp" in
+      @loader_path*|@executable_path*) ;;
+      *) install_name_tool -delete_rpath "$rp" "$f" 2>/dev/null || true ;;
+    esac
+  done < <(otool -l "$f" | awk '/cmd LC_RPATH/{inr=1; next} inr && /path /{print $2; inr=0}')
+}
+
 normalize_dylib() {
   local f="$1"
   local base; base="$(basename "$f")"
@@ -40,6 +52,7 @@ normalize_dylib() {
     esac
   done < <(otool -L "$f" | awk 'NR>1 {print $1}')
   otool -l "$f" | grep "@loader_path" >/dev/null || install_name_tool -add_rpath "@loader_path" "$f" || true
+  strip_build_rpaths "$f"
 }
 
 for f in "$DIST/lib/libcatcher.dylib" "$DIST/lib/libcatcher_ui.dylib" "$DIST/lib/"*.dylib; do
@@ -69,6 +82,7 @@ for app_name in catcher-demo catcher-sample; do
   done < <(otool -L "$exe" | awk 'NR>1 {print $1}')
   otool -l "$exe" | grep "@executable_path/../Frameworks" >/dev/null || \
     install_name_tool -add_rpath "@executable_path/../Frameworks" "$exe" || true
+  strip_build_rpaths "$exe"
   for f in "$app/Contents/Frameworks/"*.dylib; do
     normalize_dylib "$f"
     codesign --force --sign - "$f" >/dev/null
