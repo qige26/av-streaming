@@ -373,7 +373,7 @@ private:
     void* observer_connect_ = nullptr;
     void* observer_disconnect_ = nullptr;
     std::shared_ptr<std::atomic<bool>> alive_;
- 
+
     std::atomic<uint64_t> packets_sent_{0};
     std::atomic<uint64_t> arrivals_{0};
 };

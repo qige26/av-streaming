@@ -135,7 +135,7 @@ int main(int argc, char** argv)
             [(__bridge NSWindow*)hwnd makeKeyAndOrderFront:nil];
         }
     }
- 
+
     [NSApp finishLaunching];
     catcher_ui_set_event_cb(ui, on_event, NULL);
 
