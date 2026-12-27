@@ -26,12 +26,14 @@ check_one() {
       continue
     fi
     actual="$(nm -gU -arch "$arch" "$lib" | awk '{print $NF}' | grep -E "$pattern" | sed 's/^_//' | sort -u)"
-    echo "[exports] $label[$arch]: 头文件 $count 个，dylib $(echo "$actual" | grep -c . ) 个"
+    echo "[exports] $label[$arch]: 头文件 $count 个，dylib $(echo "$actual" | grep -c .) 个"
     if ! diff -u <(echo "$expected") <(echo "$actual"); then
       echo "[exports] ❌ $label[$arch] 导出集与头文件不一致" >&2
       fail=1
     fi
-    extra="$(nm -gU -arch "$arch" "$lib" | awk '{print $NF}' | grep -E '^_' | grep -Ev '^(__mh_|_catcher_)' || true)"
+    # 非本库导出前缀的全局符号一律拒绝（UI 库不能漏放 _catcher_* 符号）
+    extra="$(nm -gU -arch "$arch" "$lib" | awk '{print $NF}' | grep -E '^_' \
+        | grep -Ev '^__mh_' | grep -Ev "$pattern" || true)"
     if [[ -n "$extra" ]]; then
       echo "[exports] ❌ $label[$arch] 有非 catcher 导出符号：" >&2
       echo "$extra" >&2

@@ -18,7 +18,7 @@ fi
 echo "[build] uname=$(uname -m) macOS=$(sw_vers -productVersion) cmake=$(cmake --version | head -1)"
 cmake -S "$ROOT/macos" -B "$ROOT/build/macos" -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build "$ROOT/build/macos"
-ctest --test-dir "$ROOT/build/macos" --output-on-failure
+(cd "$ROOT/build/macos" && ctest --output-on-failure)
 bash "$ROOT/scripts/check-exports-macos.sh" "$ROOT/build/macos"
 
 DEMO="$ROOT/build/macos/bin/catcher-demo.app/Contents/MacOS/catcher-demo"

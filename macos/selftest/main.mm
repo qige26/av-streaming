@@ -223,7 +223,7 @@ int main(int argc, char** argv)
 
     int ok = g_saw_created.load() && g_saw_resized.load() &&
              g_saw_closed.load() && window_still_there && g_saw_quit.load();
-    if (do_fullscreen) ok = ok && g_saw_fullscreen.load();
+    if (do_fullscreen) ok = ok && g_saw_fullscreen.load() && g_saw_fullscreen_off.load();
 
     printf("[selftest] 结果 created=%d resized=%d fullscreen=%d fullscreen_off=%d closed=%d window_still=%d quit=%d\n",
            g_saw_created.load(), g_saw_resized.load(),

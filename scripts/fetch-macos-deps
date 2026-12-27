@@ -8,10 +8,19 @@ URL="https://github.com/moonlight-stream/moonlight-qt-deps/releases/download/v8/
 SHA256="a671b212d7fa7b73eaa7be2b8f50e69009f2a6c9fcc14439910682a6e56a6501"
 DYLIB_NAMES="libavcodec.62.dylib libavutil.60.dylib libswscale.9.dylib libcrypto.3.dylib libssl.3.dylib libopus.0.dylib"
 REQUIRED_ARCHS="arm64 x86_64"
+REQUIRED_HEADERS="libavcodec/avcodec.h openssl/ssl.h openssl/sha.h opus.h"
 
-# 6 个 dylib 必须都存在且同时含 arm64 与 x86_64；按 slice 打印 vtool 便于日志核对 minos。
+# 6 个 dylib 必须都存在且同时含 arm64 与 x86_64，构建所需头文件也必须在；
+# 按 slice 打印 vtool 便于日志核对 minos。缓存命中和下载后都走同一校验。
 validate_deps() {
   local f p archs arch rc=0
+  for f in $REQUIRED_HEADERS; do
+    p="$DEST/include/$f"
+    if [[ ! -f "$p" ]]; then
+      echo "[deps] 缺头文件：$p" >&2
+      rc=1
+    fi
+  done
   for f in $DYLIB_NAMES; do
     p="$DEST/lib/$f"
     if [[ ! -f "$p" ]]; then
@@ -37,7 +46,7 @@ if [[ -f "$DEST/.deps-sha256" ]] && [[ "$(cat "$DEST/.deps-sha256")" == "$SHA256
     echo "[deps] 已缓存：$DEST"
     exit 0
   fi
-  echo "[deps] 缓存依赖未通过双 slice 校验，重新下载" >&2
+  echo "[deps] 缓存依赖未通过校验（双 slice/头文件），重新下载" >&2
 fi
 
 mkdir -p "$DEST"
@@ -62,7 +71,7 @@ unzip -q -o "$TMP/macOS-universal.zip" \
   'lib/libcrypto.3.dylib' 'lib/libssl.3.dylib' 'lib/libopus.0.dylib' \
   -d "$DEST"
 
-validate_deps || { echo "[deps] ❌ 依赖包缺少 arm64/x86_64 slice" >&2; exit 1; }
+validate_deps || { echo "[deps] ❌ 依赖包缺文件/头文件或 arm64/x86_64 slice" >&2; exit 1; }
 
 for f in $DYLIB_NAMES; do
   p="$DEST/lib/$f"
