@@ -20,11 +20,11 @@ cp "$BUILD/lib/libcatcher.dylib" "$BUILD/lib/libcatcher_ui.dylib" "$DIST/lib/"
 for f in $DYLIB_NAMES; do
   cp "$ROOT/.deps/macos/lib/$f" "$DIST/lib/"
 done
-cp "$ROOT/catcher/samples/macos/demo/catcher.conf.example" "$DIST/config/"
+cp "$ROOT/macos/demo/catcher.conf.example" "$DIST/config/"
 if [[ -f "$ROOT/docs/macOS-SDK-接入指南.md" ]]; then
   cp "$ROOT/docs/macOS-SDK-接入指南.md" "$DIST/README.md"
-elif [[ -f "$ROOT/catcher/macos/README.md" ]]; then
-  cp "$ROOT/catcher/macos/README.md" "$DIST/README.md"
+elif [[ -f "$ROOT/macos/README.md" ]]; then
+  cp "$ROOT/macos/README.md" "$DIST/README.md"
 fi
 
 strip_build_rpaths() {

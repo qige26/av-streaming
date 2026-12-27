@@ -1,4 +1,4 @@
-# catcher/macos/CMakeLists.txt — macOS arm64 对等构建（libcatcher + libcatcher_ui + tests + samples）
+# macos/CMakeLists.txt — macOS arm64 对等构建（libcatcher + libcatcher_ui + tests + samples）
 #
 # 不修改 Windows 的 catcher/sdk/CMakeLists.txt 或 catcher/ui/CMakeLists.txt；
 # 共享核心清单来自 catcher/sdk/cmake/sources.cmake。
@@ -29,8 +29,8 @@ set(NAT_TRAVERSE_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 set(NAT_TRAVERSE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(NAT_TRAVERSE_SHARED OFF CACHE BOOL "" FORCE)
 
-get_filename_component(CATCHER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
-get_filename_component(ROOT_DIR    "${CATCHER_DIR}/.."             ABSOLUTE)
+get_filename_component(ROOT_DIR    "${CMAKE_CURRENT_SOURCE_DIR}/.."      ABSOLUTE)
+get_filename_component(CATCHER_DIR "${ROOT_DIR}/catcher"                 ABSOLUTE)
 set(MCC_DIR            "${CATCHER_DIR}/moonlight-qt/moonlight-common-c/moonlight-common-c")
 set(NT_DIR             "${ROOT_DIR}/nat_traverse")
 set(MOONLIGHT_QT_DIR   "${CATCHER_DIR}/moonlight-qt")
@@ -260,10 +260,10 @@ target_link_libraries(mac-vtprobe PRIVATE "${MACOS_DEPS_AVUTIL}")
 add_test(NAME mac_vtprobe COMMAND mac-vtprobe)
 
 # ── UI 自测 / 样例 / demo ───────────────────────────────────────────────────
-add_subdirectory("${CATCHER_DIR}/ui/tools/ui-selftest-macos"
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/selftest"
                  "${CMAKE_BINARY_DIR}/ui-selftest-macos")
 
-add_subdirectory("${CATCHER_DIR}/samples/macos/minimal"
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/minimal"
                  "${CMAKE_BINARY_DIR}/catcher-sample")
-add_subdirectory("${CATCHER_DIR}/samples/macos/demo"
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/demo"
                  "${CMAKE_BINARY_DIR}/catcher-demo")

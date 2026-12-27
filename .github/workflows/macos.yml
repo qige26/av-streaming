@@ -5,12 +5,14 @@ on:
   push:
     branches: [ main ]
     paths:
+      - 'macos/**'
       - 'catcher/**'
       - 'nat_traverse/**'
       - 'scripts/**'
       - '.github/workflows/macos.yml'
   pull_request:
     paths:
+      - 'macos/**'
       - 'catcher/**'
       - 'nat_traverse/**'
       - 'scripts/**'
@@ -52,7 +54,7 @@ jobs:
         run: |
           mkdir -p build
           set +e
-          cmake -S catcher/macos -B build/macos -G Ninja -DCMAKE_BUILD_TYPE=Release 2>&1 | tee build/configure.log
+          cmake -S macos -B build/macos -G Ninja -DCMAKE_BUILD_TYPE=Release 2>&1 | tee build/configure.log
           rc=${PIPESTATUS[0]}
           if [ $rc -ne 0 ]; then
             msg=$(tail -c 1800 build/configure.log | tr '\n' ' ' | sed 's/%/%25/g')

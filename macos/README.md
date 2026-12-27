@@ -1,7 +1,7 @@
-# catcher/macos 构建说明
+# macos 构建说明
 
 - 目标：arm64（Apple Silicon），最低 macOS 14。
-- 构建入口：`catcher/macos/CMakeLists.txt`（不改 Windows 的 `catcher/sdk/CMakeLists.txt`）。
+- 构建入口：`macos/CMakeLists.txt`（不改 Windows 的 `catcher/sdk/CMakeLists.txt`）。
 - 依赖：`moonlight-qt-deps` v8 `macOS-universal.zip`
   - URL：https://github.com/moonlight-stream/moonlight-qt-deps/releases/download/v8/macOS-universal.zip
   - SHA-256：`a671b212d7fa7b73eaa7be2b8f50e69009f2a6c9fcc14439910682a6e56a6501`

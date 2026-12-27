@@ -1,4 +1,4 @@
-// catcher/samples/macos/demo/main.cpp — macOS demo（开窗走 catcher_ui，--headless 走 catcher）
+// macos/demo/main.cpp — macOS demo（开窗走 catcher_ui，--headless 走 catcher）
 #include "catcher.h"
 #include "catcher_ui.h"
 #include "catcher_ui_macos.h"
