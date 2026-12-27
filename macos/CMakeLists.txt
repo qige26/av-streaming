@@ -1,4 +1,4 @@
-# macos/CMakeLists.txt — macOS arm64 对等构建（libcatcher + libcatcher_ui + tests + samples）
+# macos/CMakeLists.txt — macOS universal2（arm64 + x86_64）对等构建（libcatcher + libcatcher_ui + tests + samples）
 #
 # 不修改 Windows 的 catcher/sdk/CMakeLists.txt 或 catcher/ui/CMakeLists.txt；
 # 共享核心清单来自 catcher/sdk/cmake/sources.cmake。
@@ -9,8 +9,11 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
 
 project(catcher-macos VERSION 0.1.0 LANGUAGES C CXX OBJC OBJCXX)
 
-# 决策：只做 arm64（Apple Silicon），最低 macOS 14。
-set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "" FORCE)
+# universal2：arm64（Apple Silicon）+ x86_64（Intel），最低 macOS 14。
+# 用独立开关驱动，避免旧 build/macos 缓存里的 arm64 残留；需要单架构调试时
+# 可传 -DCATCHER_MACOS_ARCHS=arm64（或 x86_64）。
+set(CATCHER_MACOS_ARCHS "arm64;x86_64" CACHE STRING "Target macOS architectures")
+set(CMAKE_OSX_ARCHITECTURES "${CATCHER_MACOS_ARCHS}" CACHE STRING "" FORCE)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "" FORCE)
 
 set(CMAKE_C_STANDARD 11)

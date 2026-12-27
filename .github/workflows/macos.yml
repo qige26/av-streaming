@@ -27,13 +27,22 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-26
+          - arch: x86_64
+            runner: macos-26-intel
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
       - name: Environment
         run: |
+          echo "target arch: ${{ matrix.arch }}"
           sw_vers
           uname -m
           xcodebuild -version
@@ -112,7 +121,18 @@ jobs:
       - name: Dist
         run: bash scripts/dist-macos.sh
 
+      - name: Dist smoke
+        run: |
+          DEMO=./dist/macOS/app/catcher-demo.app/Contents/MacOS/catcher-demo
+          SAMPLE=./dist/macOS/app/catcher-sample.app/Contents/MacOS/catcher-sample
+          "$DEMO" --headless --help
+          "$SAMPLE" --help
+          if "$DEMO" --headless --definitely-unknown >/dev/null 2>&1; then
+            echo "unknown option should fail"; exit 1
+          fi
+
       - name: Upload artifact
+        if: matrix.arch == 'arm64'
         uses: actions/upload-artifact@v4
         with:
           name: dist-macos
@@ -123,7 +143,16 @@ jobs:
         if: failure()
         run: |
           find build/macos -maxdepth 3 -type f \( -name '*.dylib' -o -name '*.app' \) -print || true
-          for f in $(find build/macos -name '*.dylib' 2>/dev/null); do
-            echo "== $f"; lipo -archs "$f" || true; otool -L "$f" || true; vtool -show-build "$f" || true
+          for f in $(find build/macos dist/macOS -name '*.dylib' 2>/dev/null); do
+            echo "== $f"; lipo -archs "$f" || true
+            for arch in arm64 x86_64; do
+              echo "-- $f [$arch]"; otool -arch "$arch" -L "$f" || true; vtool -arch "$arch" -show-build "$f" || true
+            done
+          done
+          for f in $(find build/macos dist/macOS -path '*/Contents/MacOS/*' -type f 2>/dev/null); do
+            echo "== $f"; lipo -archs "$f" || true
+            for arch in arm64 x86_64; do
+              echo "-- $f [$arch]"; otool -arch "$arch" -L "$f" || true
+            done
           done
           cat build/macos/Testing/Temporary/LastTest.log 2>/dev/null || true

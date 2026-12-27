@@ -23,6 +23,26 @@ bash "$ROOT/scripts/check-exports-macos.sh" "$ROOT/build/macos"
 
 DEMO="$ROOT/build/macos/bin/catcher-demo.app/Contents/MacOS/catcher-demo"
 SAMPLE="$ROOT/build/macos/bin/catcher-sample.app/Contents/MacOS/catcher-sample"
+
+# 关键产物必须同时含 arm64 与 x86_64
+REQUIRED_ARCHS="arm64 x86_64"
+check_universal() {
+  local f="$1" archs arch rc=0
+  archs="$(lipo -archs "$f")"
+  echo "[build] $(basename "$f") archs: $archs"
+  for arch in $REQUIRED_ARCHS; do
+    if ! printf '%s\n' "$archs" | grep -qw "$arch"; then
+      echo "[build] ❌ $f 缺 $arch slice" >&2
+      rc=1
+    fi
+  done
+  return $rc
+}
+for f in "$ROOT/build/macos/lib/libcatcher.dylib" \
+         "$ROOT/build/macos/lib/libcatcher_ui.dylib" "$DEMO" "$SAMPLE"; do
+  check_universal "$f" || exit 1
+done
+
 "$DEMO" --headless --help >/dev/null
 "$SAMPLE" --help >/dev/null
 if "$DEMO" --headless --definitely-unknown >/dev/null 2>&1; then
