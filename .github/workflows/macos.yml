@@ -96,7 +96,7 @@ jobs:
           ctest --test-dir build/macos --output-on-failure 2>&1 | tee build/test.log
           rc=${PIPESTATUS[0]}
           if [ $rc -ne 0 ]; then
-            grep -E "FAIL|Failed|error:|tests failed|Total Test time" build/test.log | head -15 | while IFS= read -r line; do
+            grep -E "FAIL|Failed|error:|tests failed|Total Test time|\[selftest\]|C2 POSIX" build/test.log | head -60 | while IFS= read -r line; do
               echo "::error title=Test failure::$(printf '%s' "$line" | sed 's/%/%25/g')"
             done
             tail -10 build/test.log | while IFS= read -r line; do

@@ -78,7 +78,8 @@ int main(void)
 
     setvbuf(stdout, NULL, _IONBF, 0);
     signal(SIGALRM, on_alarm);
-    alarm(30);
+    // 100000 轮在慢速虚拟化 runner（尤其 Intel Mac VM）上可能超过 30s；只做死锁兜底。
+    alarm(120);
 
     rc = PltCreateEvent(&event);
     if (rc != 0) {

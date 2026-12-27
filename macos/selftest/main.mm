@@ -21,6 +21,7 @@
 static std::atomic<int> g_saw_created{0};
 static std::atomic<int> g_saw_resized{0};
 static std::atomic<int> g_saw_fullscreen{0};
+static std::atomic<int> g_saw_fullscreen_off{0};
 static std::atomic<int> g_saw_closed{0};
 static std::atomic<int> g_saw_quit{0};
 
@@ -46,8 +47,15 @@ static void on_event(catcher_ui_t* ui, const catcher_ui_event_t* ev, void* user)
         }
         break;
     case CATCHER_UI_EV_WINDOW_FULLSCREEN:
-        g_saw_fullscreen.store(1);
-        if (ev->data) printf("（全屏=%d）", *(const int*)ev->data);
+        if (ev->data) {
+            const int fs = *(const int*)ev->data;
+            printf("（全屏=%d）", fs);
+            if (fs) g_saw_fullscreen.store(1);
+            else g_saw_fullscreen_off.store(1);
+        }
+        else {
+            g_saw_fullscreen.store(1);
+        }
         break;
     case CATCHER_UI_EV_WINDOW_CLOSED:
         g_saw_closed.store(1);
@@ -120,6 +128,7 @@ int main(int argc, char** argv)
 
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    [NSApp finishLaunching];
     [NSApp activateIgnoringOtherApps:YES];
 
     catcher_ui_t* ui = NULL;
@@ -132,15 +141,18 @@ int main(int argc, char** argv)
     {
         void* hwnd = NULL;
         if (catcher_ui_get_hwnd(ui, &hwnd) == CATCHER_OK && hwnd != NULL) {
-            [(__bridge NSWindow*)hwnd makeKeyAndOrderFront:nil];
+            NSWindow* win = (__bridge NSWindow*)hwnd;
+            [NSApp activateIgnoringOtherApps:YES];
+            [win makeKeyAndOrderFront:nil];
+            printf("[selftest] 窗口 isVisible=%d key=%d\n", [win isVisible] ? 1 : 0,
+                   [win isKeyWindow] ? 1 : 0);
         }
     }
 
-    [NSApp finishLaunching];
     catcher_ui_set_event_cb(ui, on_event, NULL);
 
-    // Pump 事件循环直到超时；每轮 10ms
-    const int step_timeout = 3000;
+    // Pump 事件循环直到超时；每轮 10ms。慢速虚拟机上窗口动画/通知可能超过 3s，给 8s。
+    const int step_timeout = 8000;
     for (int t = 0; t < step_timeout; t += 20) {
         catcher_ui_pump(ui, 10);
         if (g_saw_created.load()) break;
@@ -166,10 +178,16 @@ int main(int argc, char** argv)
             if (g_saw_fullscreen.load()) break;
             usleep(10000);
         }
+        if (!g_saw_fullscreen.load()) printf("[selftest] 超时：未收到进入全屏事件\n");
         catcher_ui_set_fullscreen(ui, 0);
-        usleep(300000);
-        for (int t = 0; t < step_timeout; t += 20) catcher_ui_pump(ui, 10);
+        for (int t = 0; t < step_timeout; t += 20) {
+            catcher_ui_pump(ui, 10);
+            if (g_saw_fullscreen_off.load()) break;
+            usleep(10000);
+        }
+        if (!g_saw_fullscreen_off.load()) printf("[selftest] 超时：未收到退出全屏事件\n");
     }
+    if (!g_saw_resized.load()) printf("[selftest] 超时：未收到 WINDOW_RESIZED\n");
 
     // 触发关窗请求（windowShouldClose 返回 NO → WINDOW_CLOSED，窗口保留）
     void* hwnd = NULL;
@@ -183,6 +201,7 @@ int main(int argc, char** argv)
         if (g_saw_closed.load()) break;
         usleep(10000);
     }
+    if (!g_saw_closed.load()) printf("[selftest] 超时：未收到 WINDOW_CLOSED\n");
     int window_still_there = 0;
     if (hwnd != NULL) {
         NSWindow* win = (__bridge NSWindow*)hwnd;
@@ -197,15 +216,16 @@ int main(int argc, char** argv)
         if (g_saw_quit.load()) break;
         usleep(10000);
     }
+    if (!g_saw_quit.load()) printf("[selftest] 超时：未收到 QUIT_REQUESTED\n");
 
     int ok = g_saw_created.load() && g_saw_resized.load() &&
              g_saw_closed.load() && window_still_there && g_saw_quit.load();
     if (do_fullscreen) ok = ok && g_saw_fullscreen.load();
 
-    printf("[selftest] 结果 created=%d resized=%d fullscreen=%d closed=%d window_still=%d quit=%d\n",
+    printf("[selftest] 结果 created=%d resized=%d fullscreen=%d fullscreen_off=%d closed=%d window_still=%d quit=%d\n",
            g_saw_created.load(), g_saw_resized.load(),
-           g_saw_fullscreen.load(), g_saw_closed.load(),
-           window_still_there, g_saw_quit.load());
+           g_saw_fullscreen.load(), g_saw_fullscreen_off.load(),
+           g_saw_closed.load(), window_still_there, g_saw_quit.load());
 
     catcher_ui_destroy(ui);
     (void)duration;
