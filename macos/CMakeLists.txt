@@ -60,6 +60,12 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_subdirectory("${NT_DIR}" "${CMAKE_BINARY_DIR}/nat_traverse")
 add_subdirectory("${MCC_DIR}" "${CMAKE_BINARY_DIR}/moonlight-common-c")
 
+# nat_traverse 的 ws_client.c 在 __has_include(<openssl/sha.h>) 时调用 OpenSSL SHA1。
+# 显式用随包 OpenSSL 头文件并让 libcrypto 进入链接接口：否则编译结果依赖机器上是否装有
+# OpenSSL 头（Intel/arm 镜像不同），链接 nat_traverse 的目标会缺 _SHA1。
+target_include_directories(nat_traverse PRIVATE "${MACOS_DEPS_INCLUDE_DIR}")
+target_link_libraries(nat_traverse PUBLIC "${MACOS_DEPS_CRYPTO}")
+
 # 上游 mcc 对 Clang 也挂了 -Werror；与 Android 同处置，只对第三方目标关掉。
 target_compile_options(moonlight-common-c PRIVATE -Wno-error)
 
