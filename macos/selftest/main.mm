@@ -88,6 +88,9 @@ int main(int argc, char** argv)
 {
     int duration = 12;
     int do_fullscreen = 1;
+    if (const char* nf = getenv("CATCHER_UI_SELFTEST_NO_FULLSCREEN")) {
+        if (nf[0] != '\0' && nf[0] != '0') do_fullscreen = 0;
+    }
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--duration") == 0 && i + 1 < argc) duration = atoi(argv[++i]);
         else if (strcmp(argv[i], "--no-fullscreen") == 0) do_fullscreen = 0;

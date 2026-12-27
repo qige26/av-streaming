@@ -92,11 +92,16 @@ jobs:
         shell: bash
         run: |
           mkdir -p build
+          # Intel 虚拟 runner 的原生全屏 Space 切换不投递 enter/exit 通知（窗口会被卡在过渡态）；
+          # 全屏由 arm64 job 覆盖，Intel job 仍测建窗/缩放/关窗/quit；实体 Intel 真机验收另列。
+          if [[ "${{ matrix.arch }}" == "x86_64" ]]; then
+            export CATCHER_UI_SELFTEST_NO_FULLSCREEN=1
+          fi
           set +e
           ctest --test-dir build/macos --output-on-failure 2>&1 | tee build/test.log
           rc=${PIPESTATUS[0]}
           if [ $rc -ne 0 ]; then
-            grep -E "FAIL|Failed|error:|tests failed|Total Test time|\[selftest\]|C2 POSIX" build/test.log | head -60 | while IFS= read -r line; do
+            grep -E "FAIL|Failed|error:|tests failed|Total Test time|\[selftest\] (结果|超时|窗口)|C2 POSIX" build/test.log | head -15 | while IFS= read -r line; do
               echo "::error title=Test failure::$(printf '%s' "$line" | sed 's/%/%25/g')"
             done
             tail -10 build/test.log | while IFS= read -r line; do
