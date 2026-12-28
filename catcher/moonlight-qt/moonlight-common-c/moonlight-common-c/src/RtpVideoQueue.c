@@ -336,6 +336,9 @@ static int reconstructFrame(PRTP_VIDEO_QUEUE queue) {
     LC_ASSERT(ret == 0);
 
     if (queue->bufferDataPackets != queue->receivedDataPackets) {
+        if (ret == 0) {
+            queue->currentFrameFecRecovered = true;
+        }
 #ifdef FEC_VERBOSE
         Limelog("Recovered %d video data shards from frame %d\n",
                 queue->bufferDataPackets - queue->receivedDataPackets,
@@ -712,6 +715,11 @@ int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_
         // Tell the control stream logic about this frame, even if we don't end up
         // being able to reconstruct a full frame from it.
         connectionSawFrame(queue->currentFrameNumber);
+        if (fecCurrentBlockNumber == 0) {
+            // Per-frame flag: any recovered FEC block marks the frame, and the
+            // frame is counted once when its final block is submitted.
+            queue->currentFrameFecRecovered = false;
+        }
 
         queue->bufferFirstRecvTimeUs = PltGetMicroseconds();
         queue->bufferLowestSequenceNumber = U16(packet->sequenceNumber - fecIndex);
@@ -725,6 +733,7 @@ int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_
         queue->bufferDataPackets = bufferDataPackets;
         queue->fecPercentage = fecPercentage;
         queue->bufferParityPackets = bufferParityPackets;
+        connectionStreamStatsFecBlock(bufferDataPackets, bufferParityPackets);
         queue->bufferFirstParitySequenceNumber = U16(queue->bufferLowestSequenceNumber + queue->bufferDataPackets);
         queue->bufferHighestSequenceNumber = U16(queue->bufferFirstParitySequenceNumber + queue->bufferParityPackets - 1);
         queue->multiFecCurrentBlockNumber = fecCurrentBlockNumber;
@@ -783,10 +792,12 @@ int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_
         if (isBefore16(packet->sequenceNumber, queue->bufferFirstParitySequenceNumber)) {
             queue->receivedDataPackets++;
             LC_ASSERT(queue->receivedDataPackets <= queue->bufferDataPackets);
+            connectionStreamStatsShardReceived(false);
         }
         else {
             queue->receivedParityPackets++;
             LC_ASSERT(queue->receivedParityPackets <= queue->bufferParityPackets);
+            connectionStreamStatsShardReceived(true);
         }
 
         // Try to submit this frame. If we haven't received enough packets,
@@ -809,6 +820,11 @@ int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_
             else {
                 // Submit all FEC blocks to the depacketizer
                 submitCompletedFrame(queue);
+
+                if (queue->currentFrameFecRecovered) {
+                    connectionStreamStatsFrameFecRecovered();
+                    queue->currentFrameFecRecovered = false;
+                }
 
                 // submitCompletedFrame() should have consumed all completed FEC data
                 LC_ASSERT(queue->completedFecBlockList.head == NULL);

@@ -132,6 +132,181 @@ static PLT_EVENT idrFrameRequiredEvent;
 static PPLT_CRYPTO_CONTEXT encryptionCtx;
 static PPLT_CRYPTO_CONTEXT decryptionCtx;
 
+#define SS_STREAM_STATS_PTYPE 0x5504
+#define SS_STREAM_STATS_CTRL_PTYPE 0x5505
+#define STREAM_STATS_VERSION 1
+#define STREAM_STATS_SIZE 44
+#define STREAM_STATS_INTERVAL_MS 250
+#define STREAM_STATS_LOST_RING 128
+
+typedef struct _STREAM_STATS_SNAPSHOT {
+    uint32_t sequence;
+    uint32_t windowMs;
+    uint32_t framesSeen;
+    uint32_t framesDelivered;
+    uint32_t framesFecRecovered;
+    uint32_t framesLost;
+    uint32_t dataShardsExpected;
+    uint32_t dataShardsReceived;
+    uint32_t parityShardsExpected;
+    uint32_t parityShardsReceived;
+} STREAM_STATS_SNAPSHOT;
+
+static atomic_bool streamStatsEnabled;
+static PLT_MUTEX streamStatsMutex;
+static uint64_t streamStatsFramesSeen;
+static uint64_t streamStatsFramesDelivered;
+static uint64_t streamStatsFramesFecRecovered;
+static uint64_t streamStatsFramesLost;
+static uint64_t streamStatsDataShardsExpected;
+static uint64_t streamStatsDataShardsReceived;
+static uint64_t streamStatsParityShardsExpected;
+static uint64_t streamStatsParityShardsReceived;
+static uint32_t streamStatsSequence;
+static uint64_t streamStatsWindowStartMs;
+static uint32_t streamStatsFirstFrame;
+static uint32_t streamStatsLostRing[STREAM_STATS_LOST_RING];
+static uint32_t streamStatsLostRingPos;
+
+static void streamStatsResetLocked(void) {
+    streamStatsFramesSeen = 0;
+    streamStatsFramesDelivered = 0;
+    streamStatsFramesFecRecovered = 0;
+    streamStatsFramesLost = 0;
+    streamStatsDataShardsExpected = 0;
+    streamStatsDataShardsReceived = 0;
+    streamStatsParityShardsExpected = 0;
+    streamStatsParityShardsReceived = 0;
+    streamStatsSequence = 0;
+    streamStatsWindowStartMs = 0;
+    streamStatsFirstFrame = UINT32_MAX;
+    streamStatsLostRingPos = 0;
+    for (int i = 0; i < STREAM_STATS_LOST_RING; i++) {
+        streamStatsLostRing[i] = UINT32_MAX;
+    }
+}
+
+static void streamStatsReset(void) {
+    atomic_store_explicit(&streamStatsEnabled, false, memory_order_release);
+    PltLockMutex(&streamStatsMutex);
+    streamStatsResetLocked();
+    PltUnlockMutex(&streamStatsMutex);
+}
+
+static void streamStatsAddLostLocked(uint32_t frameIndex) {
+    // Ignore losses before the first frame observed by the receiver. The
+    // catcher deliberately drains stale startup packets and requests an IDR;
+    // the resulting "drop" of pre-start frames is not network loss.
+    if (streamStatsFirstFrame == UINT32_MAX || isBefore32(frameIndex, streamStatsFirstFrame)) {
+        return;
+    }
+
+    for (int i = 0; i < STREAM_STATS_LOST_RING; i++) {
+        if (streamStatsLostRing[i] == frameIndex) {
+            return;
+        }
+    }
+
+    streamStatsLostRing[streamStatsLostRingPos] = frameIndex;
+    streamStatsLostRingPos = (streamStatsLostRingPos + 1) % STREAM_STATS_LOST_RING;
+    streamStatsFramesLost++;
+}
+
+static uint32_t streamStatsClampU32(uint64_t value) {
+    return value > UINT32_MAX ? UINT32_MAX : (uint32_t) value;
+}
+
+static bool streamStatsTakeSnapshot(uint64_t now, STREAM_STATS_SNAPSHOT* out) {
+    if (!atomic_load_explicit(&streamStatsEnabled, memory_order_acquire)) {
+        return false;
+    }
+
+    PltLockMutex(&streamStatsMutex);
+
+    if (streamStatsWindowStartMs == 0) {
+        streamStatsWindowStartMs = now;
+        PltUnlockMutex(&streamStatsMutex);
+        return false;
+    }
+
+    uint64_t elapsed = now - streamStatsWindowStartMs;
+    if (elapsed < STREAM_STATS_INTERVAL_MS) {
+        PltUnlockMutex(&streamStatsMutex);
+        return false;
+    }
+
+    out->sequence = streamStatsSequence++;
+    out->windowMs = elapsed > UINT32_MAX ? UINT32_MAX : (uint32_t) elapsed;
+    out->framesSeen = streamStatsClampU32(streamStatsFramesSeen);
+    out->framesDelivered = streamStatsClampU32(streamStatsFramesDelivered);
+    out->framesFecRecovered = streamStatsClampU32(streamStatsFramesFecRecovered);
+    out->framesLost = streamStatsClampU32(streamStatsFramesLost);
+    out->dataShardsExpected = streamStatsClampU32(streamStatsDataShardsExpected);
+    out->dataShardsReceived = streamStatsClampU32(streamStatsDataShardsReceived);
+    out->parityShardsExpected = streamStatsClampU32(streamStatsParityShardsExpected);
+    out->parityShardsReceived = streamStatsClampU32(streamStatsParityShardsReceived);
+
+    streamStatsFramesSeen = 0;
+    streamStatsFramesDelivered = 0;
+    streamStatsFramesFecRecovered = 0;
+    streamStatsFramesLost = 0;
+    streamStatsDataShardsExpected = 0;
+    streamStatsDataShardsReceived = 0;
+    streamStatsParityShardsExpected = 0;
+    streamStatsParityShardsReceived = 0;
+    streamStatsWindowStartMs = now;
+
+    PltUnlockMutex(&streamStatsMutex);
+    return true;
+}
+
+void connectionStreamStatsFrameLost(uint32_t frameIndex) {
+    PltLockMutex(&streamStatsMutex);
+    streamStatsAddLostLocked(frameIndex);
+    PltUnlockMutex(&streamStatsMutex);
+}
+
+void connectionStreamStatsFrameLostRange(uint32_t startFrame, uint32_t endFrame) {
+    if (isBefore32(endFrame, startFrame)) {
+        return;
+    }
+
+    uint32_t count = endFrame - startFrame + 1;
+    if (count > 256) {
+        count = 256;
+    }
+
+    PltLockMutex(&streamStatsMutex);
+    for (uint32_t i = 0; i < count; i++) {
+        streamStatsAddLostLocked(startFrame + i);
+    }
+    PltUnlockMutex(&streamStatsMutex);
+}
+
+void connectionStreamStatsFrameFecRecovered(void) {
+    PltLockMutex(&streamStatsMutex);
+    streamStatsFramesFecRecovered++;
+    PltUnlockMutex(&streamStatsMutex);
+}
+
+void connectionStreamStatsFecBlock(uint32_t dataShards, uint32_t parityShards) {
+    PltLockMutex(&streamStatsMutex);
+    streamStatsDataShardsExpected += dataShards;
+    streamStatsParityShardsExpected += parityShards;
+    PltUnlockMutex(&streamStatsMutex);
+}
+
+void connectionStreamStatsShardReceived(bool isParity) {
+    PltLockMutex(&streamStatsMutex);
+    if (isParity) {
+        streamStatsParityShardsReceived++;
+    }
+    else {
+        streamStatsDataShardsReceived++;
+    }
+    PltUnlockMutex(&streamStatsMutex);
+}
+
 #define CONN_IMMEDIATE_POOR_LOSS_RATE 30
 #define CONN_CONSECUTIVE_POOR_LOSS_RATE 15
 #define CONN_OKAY_LOSS_RATE 5
@@ -320,6 +495,8 @@ int initializeControlStream(void) {
     LbqInitializeLinkedBlockingQueue(&asyncCallbackQueue, 30);
     PltCreateMutex(&enetMutex);
     PltCreateMutex(&hdrMutex);
+    PltCreateMutex(&streamStatsMutex);
+    streamStatsReset();
 
     encryptedControlStream = APP_VERSION_AT_LEAST(7, 1, 431);
 
@@ -398,6 +575,7 @@ void destroyControlStream(void) {
 
     PltDeleteMutex(&hdrMutex);
     PltDeleteMutex(&enetMutex);
+    PltDeleteMutex(&streamStatsMutex);
 }
 
 static void queueFrameInvalidationTuple(uint32_t startFrame, uint32_t endFrame) {
@@ -443,6 +621,7 @@ void LiRequestIdrFrame(void) {
 
 // Invalidate reference frames lost by the network
 void connectionDetectedFrameLoss(uint32_t startFrame, uint32_t endFrame) {
+    connectionStreamStatsFrameLostRange(startFrame, endFrame);
     queueFrameInvalidationTuple(startFrame, endFrame);
 }
 
@@ -451,6 +630,19 @@ void connectionDetectedFrameLoss(uint32_t startFrame, uint32_t endFrame) {
 void connectionReceivedCompleteFrame(uint32_t frameIndex, bool frameIsLTR) {
     lastGoodFrame = frameIndex;
     intervalGoodFrameCount++;
+
+    PltLockMutex(&streamStatsMutex);
+    streamStatsFramesDelivered++;
+    for (int i = 0; i < STREAM_STATS_LOST_RING; i++) {
+        if (streamStatsLostRing[i] == frameIndex) {
+            streamStatsLostRing[i] = UINT32_MAX;
+            if (streamStatsFramesLost > 0) {
+                streamStatsFramesLost--;
+            }
+            break;
+        }
+    }
+    PltUnlockMutex(&streamStatsMutex);
 
     if (frameIsLTR && IS_SUNSHINE() && isReferenceFrameInvalidationEnabled()) {
         // Queue LTR frame ACK control message
@@ -495,6 +687,16 @@ void connectionSendFrameFecStatus(PSS_FRAME_FEC_STATUS fecStatus) {
 void connectionSawFrame(uint32_t frameIndex) {
     uint32_t prevLastSeenFrame = atomic_load_explicit(&lastSeenFrame, memory_order_relaxed);
     LC_ASSERT_VT(!isBefore32(frameIndex, prevLastSeenFrame));
+
+    uint32_t newFrameCount = (prevLastSeenFrame == 0) ? 1 : (frameIndex - prevLastSeenFrame);
+    if (newFrameCount > 0) {
+        PltLockMutex(&streamStatsMutex);
+        if (streamStatsFirstFrame == UINT32_MAX) {
+            streamStatsFirstFrame = frameIndex;
+        }
+        streamStatsFramesSeen += newFrameCount;
+        PltUnlockMutex(&streamStatsMutex);
+    }
 
     uint64_t now = PltGetMillis();
 
@@ -1461,6 +1663,34 @@ static void controlReceiveThreadFunc(void* context) {
                 PltUnlockMutex(&hdrMutex);
             }
 
+            if (ctlHdr->type == SS_STREAM_STATS_CTRL_PTYPE) {
+                if (packetLength >= (int)(sizeof(*ctlHdr) + sizeof(uint16_t))) {
+                    BYTE_BUFFER bb;
+                    uint16_t version = 0;
+
+                    BbInitializeWrappedBuffer(&bb, (char*)ctlHdr, sizeof(*ctlHdr), packetLength - sizeof(*ctlHdr), BYTE_ORDER_LITTLE);
+                    BbGet16(&bb, &version);
+
+                    if (version == STREAM_STATS_VERSION) {
+                        PltLockMutex(&streamStatsMutex);
+                        streamStatsResetLocked();
+                        streamStatsWindowStartMs = PltGetMillis();
+                        PltUnlockMutex(&streamStatsMutex);
+                        atomic_store_explicit(&streamStatsEnabled, true, memory_order_release);
+                        Limelog("Stream stats enabled by host (0x5505)\n");
+                    }
+                    else {
+                        Limelog("Ignoring stream stats ack with unsupported version %u\n", version);
+                    }
+                }
+                else {
+                    Limelog("Discarding short stream stats ack (%d bytes)\n", packetLength);
+                }
+
+                free(ctlHdr);
+                continue;
+            }
+
             // Process client callbacks in a separate thread
             if (needsAsyncCallback(ctlHdr->type)) {
                 queueAsyncCallback(ctlHdr, packetLength);
@@ -1559,6 +1789,7 @@ static void lossStatsThreadFunc(void* context) {
 
     if (usePeriodicPing) {
         char periodicPingPayload[8];
+        uint64_t lastPingMs = 0;
 
         BbInitializeWrappedBuffer(&byteBuffer, periodicPingPayload, 0, sizeof(periodicPingPayload), BYTE_ORDER_LITTLE);
         BbPut32(&byteBuffer, 4); // Length of payload
@@ -1596,19 +1827,54 @@ static void lossStatsThreadFunc(void* context) {
             // regularly. This only happens when an ACK is received to a reliable packet.
             // Since the other traffic on this channel is unsequenced, it doesn't really
             // cause any negative HOL blocking side-effects.
-            if (!sendMessageAndForget(0x0200,
-                                      sizeof(periodicPingPayload),
-                                      periodicPingPayload,
-                                      CTRL_CHANNEL_GENERIC,
-                                      ENET_PACKET_FLAG_RELIABLE,
-                                      false)) {
-                Limelog("Loss Stats: Transaction failed: %d\n", (int)LastSocketError());
-                ListenerCallbacks.connectionTerminated(LastSocketFail());
-                return;
+            uint64_t now = PltGetMillis();
+            if (lastPingMs == 0 || now - lastPingMs >= PERIODIC_PING_INTERVAL_MS) {
+                if (!sendMessageAndForget(0x0200,
+                                          sizeof(periodicPingPayload),
+                                          periodicPingPayload,
+                                          CTRL_CHANNEL_GENERIC,
+                                          ENET_PACKET_FLAG_RELIABLE,
+                                          false)) {
+                    Limelog("Loss Stats: Transaction failed: %d\n", (int)LastSocketError());
+                    ListenerCallbacks.connectionTerminated(LastSocketFail());
+                    return;
+                }
+                lastPingMs = now;
             }
 
-            // Wait a bit
-            PltSleepMsInterruptible(&lossStatsThread, PERIODIC_PING_INTERVAL_MS);
+            if (IS_SUNSHINE()) {
+                STREAM_STATS_SNAPSHOT streamStats;
+                if (streamStatsTakeSnapshot(now, &streamStats)) {
+                    char streamStatsPayload[STREAM_STATS_SIZE];
+                    BYTE_BUFFER streamStatsBuffer;
+
+                    BbInitializeWrappedBuffer(&streamStatsBuffer, streamStatsPayload, 0, sizeof(streamStatsPayload), BYTE_ORDER_LITTLE);
+                    BbPut16(&streamStatsBuffer, STREAM_STATS_VERSION);
+                    BbPut16(&streamStatsBuffer, STREAM_STATS_SIZE);
+                    BbPut32(&streamStatsBuffer, streamStats.sequence);
+                    BbPut32(&streamStatsBuffer, streamStats.windowMs);
+                    BbPut32(&streamStatsBuffer, streamStats.framesSeen);
+                    BbPut32(&streamStatsBuffer, streamStats.framesDelivered);
+                    BbPut32(&streamStatsBuffer, streamStats.framesFecRecovered);
+                    BbPut32(&streamStatsBuffer, streamStats.framesLost);
+                    BbPut32(&streamStatsBuffer, streamStats.dataShardsExpected);
+                    BbPut32(&streamStatsBuffer, streamStats.dataShardsReceived);
+                    BbPut32(&streamStatsBuffer, streamStats.parityShardsExpected);
+                    BbPut32(&streamStatsBuffer, streamStats.parityShardsReceived);
+
+                    if (!sendMessageAndForget(SS_STREAM_STATS_PTYPE,
+                                              sizeof(streamStatsPayload),
+                                              streamStatsPayload,
+                                              CTRL_CHANNEL_GENERIC,
+                                              ENET_PACKET_FLAG_UNSEQUENCED,
+                                              false)) {
+                        Limelog("Stream stats: Sending 0x5504 failed: %d\n", (int)LastSocketError());
+                    }
+                }
+            }
+
+            // Poll at half the ping interval so the 250ms stats window lands close to its target.
+            PltSleepMsInterruptible(&lossStatsThread, PERIODIC_PING_INTERVAL_MS / 2);
         }
     }
     else {
@@ -1811,6 +2077,7 @@ static void requestIdrFrameFunc(void* context) {
 // Stops the control stream
 int stopControlStream(void) {
     atomic_store_explicit(&stopping, true, memory_order_relaxed);
+    atomic_store_explicit(&streamStatsEnabled, false, memory_order_release);
     LbqSignalQueueShutdown(&referenceFrameControlQueue);
     LbqSignalQueueShutdown(&frameFecStatusQueue);
     LbqSignalQueueDrain(&asyncCallbackQueue);
@@ -1855,6 +2122,7 @@ int stopControlStream(void) {
         ctlSock = INVALID_SOCKET;
     }
 
+    streamStatsReset();
     return 0;
 }
 

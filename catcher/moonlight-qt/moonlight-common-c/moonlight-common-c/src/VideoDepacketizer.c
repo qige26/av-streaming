@@ -822,6 +822,7 @@ static bool isFirstPacket(uint8_t flags, uint8_t fecBlockNumber) {
 static void discardCorruptFrame(uint32_t frameIndex) {
     decodingFrame = false;
     nextFrameNumber = frameIndex + 1;
+    connectionStreamStatsFrameLost(frameIndex);
     dropFrameState();
     if (waitingForIdrFrame) {
         LiRequestIdrFrame();
@@ -909,6 +910,7 @@ static void processRtpPayload(PNV_VIDEO_PACKET videoPacket, int length,
                         frameIndex - 1);
             }
 
+            connectionStreamStatsFrameLostRange(nextFrameNumber, frameIndex - 1);
             nextFrameNumber = frameIndex;
 
             // Wait until next complete frame
@@ -1237,6 +1239,8 @@ corruptFrame:
 void notifyFrameLost(unsigned int frameNumber, bool speculative) {
     // We may not invalidate frames that we've already received
     LC_ASSERT(frameNumber >= startFrameNumber);
+
+    connectionStreamStatsFrameLost(frameNumber);
 
     // Drop state and determine if we need an IDR frame or if RFI is okay
     dropFrameState();

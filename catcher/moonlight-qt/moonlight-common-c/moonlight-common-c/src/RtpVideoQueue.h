@@ -37,6 +37,7 @@ typedef struct _RTP_VIDEO_QUEUE {
     uint32_t missingPackets; // # of holes behind receivedHighestSequenceNumber
     bool useFastQueuePath;
     bool reportedLostFrame;
+    bool currentFrameFecRecovered;
 
     uint32_t currentFrameNumber;
 

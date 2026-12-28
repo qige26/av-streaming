@@ -94,6 +94,7 @@ extern uint32_t EncryptionFeaturesEnabled;
 // Client feature flags for x-ml-general.featureFlags SDP attribute
 #define ML_FF_FEC_STATUS 0x01 // Client sends SS_FRAME_FEC_STATUS for frame losses
 #define ML_FF_SESSION_ID_V1 0x02 // Client supports X-SS-Ping-Payload and X-SS-Connect-Data
+#define ML_FF_STREAM_STATS 0x04 // Client supports periodic stream stats (0x5504)
 
 #define UDP_RECV_POLL_TIMEOUT_MS 100
 
@@ -143,6 +144,11 @@ void connectionDetectedFrameLoss(uint32_t startFrame, uint32_t endFrame);
 void connectionReceivedCompleteFrame(uint32_t frameIndex, bool frameIsLTR);
 void connectionSawFrame(uint32_t frameIndex);
 void connectionSendFrameFecStatus(PSS_FRAME_FEC_STATUS fecStatus);
+void connectionStreamStatsFrameLost(uint32_t frameIndex);
+void connectionStreamStatsFrameLostRange(uint32_t startFrame, uint32_t endFrame);
+void connectionStreamStatsFrameFecRecovered(void);
+void connectionStreamStatsFecBlock(uint32_t dataShards, uint32_t parityShards);
+void connectionStreamStatsShardReceived(bool isParity);
 int sendInputPacketOnControlStream(unsigned char* data, int length, uint8_t channelId, uint32_t flags, bool moreData);
 void flushInputOnControlStream(void);
 bool isControlDataInTransit(void);
