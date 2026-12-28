@@ -9,6 +9,7 @@ on:
       - 'catcher/**'
       - 'nat_traverse/**'
       - 'scripts/**'
+      - 'docs/macOS-SDK-接入指南.md'
       - '.github/workflows/macos.yml'
   pull_request:
     paths:
@@ -16,6 +17,7 @@ on:
       - 'catcher/**'
       - 'nat_traverse/**'
       - 'scripts/**'
+      - 'docs/macOS-SDK-接入指南.md'
       - '.github/workflows/macos.yml'
 
 permissions:
@@ -32,7 +34,7 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-15
+            runner: macos-26
           - arch: x86_64
             runner: macos-26-intel
     runs-on: ${{ matrix.runner }}
