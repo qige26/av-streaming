@@ -264,6 +264,7 @@ const char *nt_strerror(int code) {
     case NT_ERR_PEER_DISCONNECTED: return "peer disconnected (reported by coordinator)";
     case NT_ERR_ABORTED:           return "aborted (the handle was destroyed while this call was in flight)";
     case NT_ERR_SDP_TIMEOUT:       return "peer SDP timed out (absolute deadline)";
+    case NT_ERR_BUSY:              return "transport send buffer full (retry later)";
     default:                       return "unknown error";
     }
 }

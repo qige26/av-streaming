@@ -278,19 +278,24 @@ static void *keepalive_thread_func(void *arg) {
             /* Send keepalive and check result.  After the ICE FAILED fix in
              * ice_agent.c, nt_send returns NT_ERR_CLOSED when the connection
              * has failed (consent expired, peer unreachable). */
+            /* NT_ERR_BUSY is local backpressure, not a dead peer: keepalive
+             * must not trip the peer-unreachable counter on a full send queue. */
             if (ch->video_conn) {
-                if (nt_send(ch->video_conn, &ka_byte, 1, NULL) != NT_OK)
+                int send_ret = nt_send(ch->video_conn, &ka_byte, 1, NULL);
+                if (send_ret != NT_OK && send_ret != NT_ERR_BUSY)
                     send_ok = 0;
                 /* Drain peer keepalive bytes to keep recv ring-buffer clean */
                 nt_recv(ch->video_conn, drain_buf, sizeof(drain_buf), 0);
             }
             if (ch->audio_conn) {
-                if (nt_send(ch->audio_conn, &ka_byte, 1, NULL) != NT_OK)
+                int send_ret = nt_send(ch->audio_conn, &ka_byte, 1, NULL);
+                if (send_ret != NT_OK && send_ret != NT_ERR_BUSY)
                     send_ok = 0;
                 nt_recv(ch->audio_conn, drain_buf, sizeof(drain_buf), 0);
             }
             if (ch->control_conn) {
-                if (nt_send(ch->control_conn, &ka_byte, 1, NULL) != NT_OK)
+                int send_ret = nt_send(ch->control_conn, &ka_byte, 1, NULL);
+                if (send_ret != NT_OK && send_ret != NT_ERR_BUSY)
                     send_ok = 0;
                 nt_recv(ch->control_conn, drain_buf, sizeof(drain_buf), 0);
             }

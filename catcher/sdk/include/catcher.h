@@ -576,6 +576,36 @@ CATCHER_API int  catcher_send_mouse_position(catcher_client_t* c, int32_t x, int
  * 正数 = 向前/向右滚动（与 Win32 一致）。0 = 该方向不滚。 */
 CATCHER_API int  catcher_send_scroll(catcher_client_t* c, int32_t vertical, int32_t horizontal);
 
+/* ── 文本（UTF-8） ───────────────────────────────────────────────────────
+ * 向主机当前文本焦点插入 UTF-8 文本（中文/emoji/多字节字符）。
+ *
+ * 单次调用允许的最大 UTF-8 字节数（超长由宿主按码点边界分多次调用）。
+ * ⚠️ 上限写死在库侧：mcc 发送线程会按 UTF-8 码点把整串拆成单码点包
+ *    （`InputStream.c` 的 UTF8_TEXT_EVENT_MAGIC 分支），库**不**再按 32 字节拆。
+ */
+#define CATCHER_TEXT_MAX_BYTES 4096u
+
+/* 向主机文本焦点插入 UTF-8 文本（中文/emoji/多字节字符）。
+ * 长度单位是字节，不需要 NUL 结尾。
+ * 整串一次交给 mcc；由 mcc 按 UTF-8 码点拆包并处理与按键的顺序。
+ * mcc 发送线程处理每个文本事件前会等控制流排空并额外 sleep 50 ms（不阻塞本调用），
+ * 请把一段文本合并为一次调用，不要逐字调用。
+ *
+ * 校验顺序与返回码（参数校验先于门控，便于无会话契约测试）：
+ *   1. c == NULL                                  ⇒ CATCHER_ERR_INVALID_ARG
+ *   2. len > CATCHER_TEXT_MAX_BYTES               ⇒ CATCHER_ERR_INVALID_ARG
+ *   3. len > 0 && utf8 == NULL                    ⇒ CATCHER_ERR_INVALID_ARG
+ *   4. len > 0 且 UTF-8 非法（截断/过长编码/代理项/>U+10FFFF/孤立续字节）
+ *                                                 ⇒ CATCHER_ERR_INVALID_ARG
+ *   5. 键盘输入门控未通过（`CATCHER_INPUT_KEYBOARD`）⇒ NOT_STARTED / STREAM_DEAD / UNSUPPORTED
+ *   6. len == 0                                   ⇒ CATCHER_OK（不发包）
+ *   7. 入 mcc 队列：成功 ⇒ CATCHER_OK；mcc 未初始化 ⇒ NOT_STARTED；其余 ⇒ INTERNAL
+ *
+ * 文本与按键共用 mcc 的 `packetQueue` 与键盘门控，顺序由 mcc 发送线程保证。
+ * 主机侧走 `SendInput(KEYEVENTF_UNICODE)`（不走 VHID）；对过滤注入的窗口
+ * （WeGame 等）与 Raw Input 游戏不保证生效。 */
+CATCHER_API int  catcher_send_text(catcher_client_t* c, const char* utf8, uint32_t len);
+
 /* ── 手柄 ───────────────────────────────────────────────────────────────
  * 库只负责**回传**；读手柄（XInput / SDL / 手柄驱动的消息）属于宿主。
  *

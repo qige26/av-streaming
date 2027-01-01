@@ -24,9 +24,9 @@ extern "C" {
  * value nt_version_num() returns at runtime to catch a header/library mismatch
  * at startup instead of at the first call that happens to disagree. */
 #define NT_VERSION_MAJOR  1
-#define NT_VERSION_MINOR  1
+#define NT_VERSION_MINOR  2
 #define NT_VERSION_PATCH  0
-#define NT_VERSION_STRING "1.1.0"
+#define NT_VERSION_STRING "1.2.0"
 
 /** Packed numeric form: (major << 16) | (minor << 8) | patch. */
 #define NT_VERSION ((NT_VERSION_MAJOR << 16) | (NT_VERSION_MINOR << 8) | NT_VERSION_PATCH)
@@ -51,6 +51,11 @@ extern "C" {
                                        * NT_ERR_TIMEOUT 分开，调用方据此
                                        * 决定"归还配对 + 整链重试一次"
                                        * （ST-22，2026-10-27）。 */
+#define NT_ERR_BUSY              -20  /* Local transport send queue is temporarily
+                                       * full (EAGAIN/EWOULDBLOCK). The datagram
+                                       * was not sent; callers may retry later.
+                                       * Kept outside -1..-13: nat_traverse_internal.h
+                                       * reserves -13 for NT_ERR_PEER_GONE. */
 
 /* 🔴 NT_ERR_ABORTED is deliberately NOT NT_ERR_CLOSED.  Both can surface from
  * the same blocking wait, but they have different causes and different
@@ -190,6 +195,7 @@ NT_API int nt_gather_candidates(nt_candidates_t *out);
  *                 handed to the transport (== `len`). Unmodified on failure.
  * @return NT_OK on success; NT_ERR_INVALID if conn/data is NULL;
  *         NT_ERR_CLOSED if the peer is gone (this is what a dead link looks like);
+ *         NT_ERR_BUSY if the local send queue is temporarily full (retry later);
  *         NT_ERR_NETWORK if the transport rejected the datagram.
  */
 NT_API int nt_send(nt_connection_t *conn, const void *data, size_t len, uint32_t *out_len);

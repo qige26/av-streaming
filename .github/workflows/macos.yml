@@ -21,7 +21,7 @@ on:
       - '.github/workflows/macos.yml'
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: macos-${{ github.ref }}
@@ -145,6 +145,19 @@ jobs:
           name: dist-macos
           path: dist/macOS
           retention-days: 7
+
+      - name: Publish dist branch (for local sync)
+        if: matrix.arch == 'arm64' && github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-macos-dist]')
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan dist-macos-publish
+          git rm -rf --cached . >/dev/null 2>&1 || true
+          rm -rf build .deps
+          git add -f dist/macOS
+          git commit -m "dist(macos): publish ${GITHUB_SHA}"
+          git push --force origin HEAD:refs/heads/dist-macOS
 
       - name: Diagnostics on failure
         if: failure()

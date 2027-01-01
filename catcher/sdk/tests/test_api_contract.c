@@ -310,6 +310,54 @@ int main(void)
                      "touch：CANCEL_ALL 也要过 size 校验");
         }
 
+        /* 文本 API（catcher_send_text）：参数校验先于门控（同手柄）。 */
+        {
+            check_rc(catcher_send_text(NULL, "x", 1), CATCHER_ERR_INVALID_ARG,
+                     "text：客户端为 NULL");
+            check_rc(catcher_send_text(c, "x", CATCHER_TEXT_MAX_BYTES + 1),
+                     CATCHER_ERR_INVALID_ARG, "text：len 超过上限");
+            check_rc(catcher_send_text(c, NULL, 1), CATCHER_ERR_INVALID_ARG,
+                     "text：len>0 但 utf8 为 NULL");
+
+            /* 非法 UTF-8：截断、过长编码、代理项、超范围、孤立续字节 */
+            check_rc(catcher_send_text(c, "\xE4\xB8", 2),
+                     CATCHER_ERR_INVALID_ARG, "text：截断的三字节序列");
+            check_rc(catcher_send_text(c, "\xC0\x80", 2),
+                     CATCHER_ERR_INVALID_ARG, "text：过长编码 C0 80");
+            check_rc(catcher_send_text(c, "\xE0\x80\x80", 3),
+                     CATCHER_ERR_INVALID_ARG, "text：过长三字节 E0 80 80");
+            check_rc(catcher_send_text(c, "\xED\xA0\x80", 3),
+                     CATCHER_ERR_INVALID_ARG, "text：UTF-16 代理项 ED A0 80");
+            check_rc(catcher_send_text(c, "\xED\xBF\xBF", 3),
+                     CATCHER_ERR_INVALID_ARG, "text：代理项末端 ED BF BF");
+            check_rc(catcher_send_text(c, "\xF4\x90\x80\x80", 4),
+                     CATCHER_ERR_INVALID_ARG, "text：超过 U+10FFFF");
+            check_rc(catcher_send_text(c, "\xF0\x80\x80\x80", 4),
+                     CATCHER_ERR_INVALID_ARG, "text：过长四字节 F0 80 80 80");
+            check_rc(catcher_send_text(c, "\x80", 1),
+                     CATCHER_ERR_INVALID_ARG, "text：孤立续字节");
+            check_rc(catcher_send_text(c, "\xFF", 1),
+                     CATCHER_ERR_INVALID_ARG, "text：0xFF 不是合法首字节");
+
+            /* 合法 1/2/3/4 字节与混合串通过参数校验，未 start ⇒ NOT_STARTED */
+            check_rc(catcher_send_text(c, "A", 1), CATCHER_ERR_NOT_STARTED,
+                     "text：1 字节 ASCII 合法但未 start");
+            check_rc(catcher_send_text(c, "\xC2\xA2", 2), CATCHER_ERR_NOT_STARTED,
+                     "text：2 字节（U+00A2）合法但未 start");
+            check_rc(catcher_send_text(c, "\xE4\xB8\xAD", 3), CATCHER_ERR_NOT_STARTED,
+                     "text：3 字节（中）合法但未 start");
+            check_rc(catcher_send_text(c, "\xF0\x9F\x98\x80", 4), CATCHER_ERR_NOT_STARTED,
+                     "text：4 字节（emoji）合法但未 start");
+            check_rc(catcher_send_text(c, "A\xC2\xA2\xE4\xB8\xAD\xF0\x9F\x98\x80", 10),
+                     CATCHER_ERR_NOT_STARTED, "text：混合串合法但未 start");
+
+            /* 门控先于空串：未 start 时 utf8=NULL,len=0 也报 NOT_STARTED */
+            check_rc(catcher_send_text(c, NULL, 0), CATCHER_ERR_NOT_STARTED,
+                     "text：utf8=NULL,len=0 未 start ⇒ NOT_STARTED（门控先于空串）");
+            check_rc(catcher_send_text(c, "x", 0), CATCHER_ERR_NOT_STARTED,
+                     "text：非空指针 len=0 未 start ⇒ NOT_STARTED");
+        }
+
         /* ── 6. 其它入口的 NULL / size 处置 ───────────────────────────── */
         check_rc(catcher_set_input(NULL, CATCHER_INPUT_NONE), CATCHER_ERR_INVALID_ARG,
                  "catcher_set_input：客户端为 NULL");

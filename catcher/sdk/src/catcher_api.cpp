@@ -667,6 +667,116 @@ int catcher_send_scroll(catcher_client_t* c, int32_t vertical, int32_t horizonta
     return err == 0 ? CATCHER_OK : CATCHER_ERR_INTERNAL;
 }
 
+// 严格 UTF-8 校验（RFC 3629，拒绝截断/过长编码/代理项/U+10FFFF 以上/孤立续字节）。
+// 只校验、不拆包：拆包由 mcc 发送线程按码点完成（那正是 `CATCHER_TEXT_MAX_BYTES`
+// 存在的理由）。不导出，避免污染 C ABI 导出集。
+static bool valid_utf8(const char* s, uint32_t len)
+{
+    const uint8_t* p = reinterpret_cast<const uint8_t*>(s);
+    uint32_t i = 0;
+    while (i < len) {
+        const uint8_t b0 = p[i];
+        if (b0 <= 0x7F) {
+            i += 1;
+        }
+        else if (b0 >= 0xC2 && b0 <= 0xDF) {
+            if (i + 1 >= len || (p[i + 1] & 0xC0) != 0x80) {
+                return false;
+            }
+            i += 2;
+        }
+        else if (b0 == 0xE0) {
+            if (i + 2 >= len || p[i + 1] < 0xA0 || p[i + 1] > 0xBF ||
+                (p[i + 2] & 0xC0) != 0x80) {
+                return false;
+            }
+            i += 3;
+        }
+        else if ((b0 >= 0xE1 && b0 <= 0xEC) || (b0 >= 0xEE && b0 <= 0xEF)) {
+            if (i + 2 >= len || (p[i + 1] & 0xC0) != 0x80 ||
+                (p[i + 2] & 0xC0) != 0x80) {
+                return false;
+            }
+            i += 3;
+        }
+        else if (b0 == 0xED) {
+            // 代理项（U+D800..U+DFFF）：第二字节 0xA0..0xBF 一律拒绝
+            if (i + 2 >= len || p[i + 1] < 0x80 || p[i + 1] > 0x9F ||
+                (p[i + 2] & 0xC0) != 0x80) {
+                return false;
+            }
+            i += 3;
+        }
+        else if (b0 == 0xF0) {
+            if (i + 3 >= len || p[i + 1] < 0x90 || p[i + 1] > 0xBF ||
+                (p[i + 2] & 0xC0) != 0x80 || (p[i + 3] & 0xC0) != 0x80) {
+                return false;
+            }
+            i += 4;
+        }
+        else if (b0 >= 0xF1 && b0 <= 0xF3) {
+            if (i + 3 >= len || (p[i + 1] & 0xC0) != 0x80 ||
+                (p[i + 2] & 0xC0) != 0x80 || (p[i + 3] & 0xC0) != 0x80) {
+                return false;
+            }
+            i += 4;
+        }
+        else if (b0 == 0xF4) {
+            // U+10FFFF 是上限：第二字节只能 0x80..0x8F
+            if (i + 3 >= len || p[i + 1] < 0x80 || p[i + 1] > 0x8F ||
+                (p[i + 2] & 0xC0) != 0x80 || (p[i + 3] & 0xC0) != 0x80) {
+                return false;
+            }
+            i += 4;
+        }
+        else {
+            // 孤立续字节（0x80..0xBF）、过长编码首字节（0xC0/0xC1）与 0xF5..0xFF
+            return false;
+        }
+    }
+    return true;
+}
+
+int catcher_send_text(catcher_client_t* c, const char* utf8, uint32_t len)
+{
+    // 参数校验先于门控：越界/非法是宿主编程错误，且契约测试不想建会话。
+    if (c == nullptr) {
+        return CATCHER_ERR_INVALID_ARG;
+    }
+    if (len > CATCHER_TEXT_MAX_BYTES) {
+        return CATCHER_ERR_INVALID_ARG;
+    }
+    if (len > 0 && utf8 == nullptr) {
+        return CATCHER_ERR_INVALID_ARG;
+    }
+    if (len > 0 && !valid_utf8(utf8, len)) {
+        return CATCHER_ERR_INVALID_ARG;
+    }
+
+    // 文本与按键共用键盘门控；门控在空串判定之前（未 start 时 null/0 也报 NOT_STARTED）。
+    int rc = check_can_send(c, CATCHER_INPUT_KEYBOARD);
+    if (rc != CATCHER_OK) {
+        return rc;
+    }
+    if (len == 0) {
+        return CATCHER_OK;
+    }
+
+    // 不直接复用 map_send_err：它把 -3（NULL/超长）也归成 INTERNAL，
+    // 而这里 -3 属于参数错误。mcc 的 -2 = 尚未初始化。
+    const int err = LiSendUtf8TextEvent(utf8, len);
+    if (err == 0) {
+        return CATCHER_OK;
+    }
+    if (err == -2) {
+        return CATCHER_ERR_NOT_STARTED;
+    }
+    if (err == -3) {
+        return CATCHER_ERR_INVALID_ARG;
+    }
+    return CATCHER_ERR_INTERNAL;
+}
+
 // mcc 的返回码 → 本库的错误码。三处 `LiSend*` 的**非零**返回值语义一致：
 //     -2 = 控制流尚未初始化（会话不在了）⇒ 说成 NOT_STARTED，别折叠成 INTERNAL
 //     -1 = 包分配失败 / 队列满

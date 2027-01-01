@@ -791,6 +791,18 @@ int nt_send(nt_connection_t *conn, const void *data, size_t len, uint32_t *out_l
     /* Only log periodically; per-packet logging kills performance at video rates. */
     static int send_counter = 0;
     send_counter++;
+    if (ret == JUICE_ERR_AGAIN) {
+        /* Local non-blocking UDP send buffer is full (WSAEWOULDBLOCK/EAGAIN).
+         * Do not modify libjuice; expose the condition so callers can pace or
+         * retry instead of logging every shard as a fatal network error. */
+        static int busy_counter = 0;
+        busy_counter++;
+        if (busy_counter == 1 || busy_counter % 1000 == 0) {
+            NT_LOG_INFO("nt_send: transport busy (len=%zu, busy_counter=%d, connected=%d, completed=%d)",
+                   len, busy_counter, conn->connected, conn->completed);
+        }
+        return NT_ERR_BUSY;
+    }
     if (ret < 0 || send_counter % 1000 == 0) {
         NT_LOG_INFO("nt_send: juice_send returned %d (len=%zu, send_counter=%d, connected=%d, completed=%d)",
                ret, len, send_counter, conn->connected, conn->completed);

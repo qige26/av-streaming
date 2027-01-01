@@ -51,6 +51,7 @@ static const int kKnownCodes[] = {
     NT_ERR_PEER_DISCONNECTED,
     NT_ERR_ABORTED,
     NT_ERR_SDP_TIMEOUT,
+    NT_ERR_BUSY,
 };
 
 static void test_strerror_covers_every_code(void) {

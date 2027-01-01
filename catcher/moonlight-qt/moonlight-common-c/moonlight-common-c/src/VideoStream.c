@@ -8,6 +8,8 @@ extern int nt_recv(void* conn, void* buf, size_t buf_len, unsigned int timeout_m
 
 #define FIRST_FRAME_MAX 1500
 #define FIRST_FRAME_TIMEOUT_SEC 10
+#define CROSS_NETWORK_FIRST_FRAME_TIMEOUT_SEC 30
+#define CROSS_NETWORK_STARTUP_IDR_RETRY_MS 1000
 
 #define FIRST_FRAME_PORT 47996
 
@@ -33,6 +35,9 @@ static bool pingThreadStarted;
 static bool receivedDataFromPeer;
 static uint64_t firstDataTimeMs;
 static bool receivedFullFrame;
+static uint64_t startupWaitStartMs;
+static uint64_t lastStartupIdrRequestMs;
+static unsigned int startupIdrRequestCount;
 
 // We can't request an IDR frame until the depacketizer knows
 // that a packet was lost. This timeout bounds the time that
@@ -56,7 +61,49 @@ void initializeVideoStream(void) {
     receivedDataFromPeer = false;
     firstDataTimeMs = 0;
     receivedFullFrame = false;
+    startupWaitStartMs = 0;
+    lastStartupIdrRequestMs = 0;
+    startupIdrRequestCount = 0;
     pingThreadStarted = false;
+}
+
+// Bound cross-network startup recovery: keep asking for an IDR at a limited
+// rate while waiting for the first complete frame, but give up after a hard
+// deadline so a dead session cannot hang forever.
+static bool handleCrossNetworkStartup(uint64_t now) {
+    if (receivedFullFrame) {
+        return true;
+    }
+
+    if (startupWaitStartMs == 0) {
+        startupWaitStartMs = now;
+    }
+    if (lastStartupIdrRequestMs == 0) {
+        lastStartupIdrRequestMs = now;
+    }
+
+    if (now - startupWaitStartMs >= (uint64_t) CROSS_NETWORK_FIRST_FRAME_TIMEOUT_SEC * 1000) {
+        Limelog("Cross-network startup failed: no complete video frame after %llu ms (video packets=%u, FEC failed=%u, IDR requests=%u)\n",
+                (unsigned long long) (now - startupWaitStartMs),
+                (unsigned int) rtpQueue.stats.packetCountVideo,
+                (unsigned int) rtpQueue.stats.packetCountFecFailed,
+                startupIdrRequestCount);
+        ListenerCallbacks.connectionTerminated(ML_ERROR_NO_VIDEO_FRAME);
+        return false;
+    }
+
+    if (now - lastStartupIdrRequestMs >= CROSS_NETWORK_STARTUP_IDR_RETRY_MS) {
+        startupIdrRequestCount++;
+        lastStartupIdrRequestMs = now;
+        Limelog("Cross-network startup: requesting IDR retry %u after %llu ms (video packets=%u, FEC failed=%u)\n",
+                startupIdrRequestCount,
+                (unsigned long long) (now - startupWaitStartMs),
+                (unsigned int) rtpQueue.stats.packetCountVideo,
+                (unsigned int) rtpQueue.stats.packetCountFecFailed);
+        LiRequestIdrFrame();
+    }
+
+    return true;
 }
 
 // Clean up the video stream
@@ -154,7 +201,11 @@ static void VideoReceiveThreadProc(void* context) {
                           encrypted ? encryptedBuffer : buffer,
                           receiveSize, 100);  // 100ms timeout
             if (err == NT_ERR_TIMEOUT) {
-                // Timeout is normal; SCTP handles retransmission, keep waiting
+                // Timeout is normal; keep waiting, but enforce the bounded
+                // cross-network startup recovery deadline.
+                if (!handleCrossNetworkStartup(PltGetMillis())) {
+                    break;
+                }
                 continue;
             }
             else if (err < 0) {
@@ -163,6 +214,9 @@ static void VideoReceiveThreadProc(void* context) {
                 break;
             }
             else if (err == 0) {
+                if (!handleCrossNetworkStartup(PltGetMillis())) {
+                    break;
+                }
                 continue;  // No data, keep waiting
             }
             else {
@@ -204,7 +258,7 @@ static void VideoReceiveThreadProc(void* context) {
         }
 
 #ifndef LC_FUZZING
-        if (!receivedFullFrame) {
+        if (!isCrossNetwork && !receivedFullFrame) {
             if (PltGetMillis() - firstDataTimeMs >= FIRST_FRAME_TIMEOUT_SEC * 1000) {
                 Limelog("Terminating connection due to lack of a successful video frame\n");
                 ListenerCallbacks.connectionTerminated(ML_ERROR_NO_VIDEO_FRAME);
@@ -215,6 +269,9 @@ static void VideoReceiveThreadProc(void* context) {
 
         if (err < minSize) {
             // Runt packet
+            if (isCrossNetwork && !handleCrossNetworkStartup(PltGetMillis())) {
+                break;
+            }
             continue;
         }
 
@@ -244,6 +301,9 @@ static void VideoReceiveThreadProc(void* context) {
             // traffic away (as mentioned in the paragraph above) and continue accepting
             // legitmate video traffic.
             if (encHeader->frameNumber && LE32(encHeader->frameNumber) < RtpvGetCurrentFrameNumber(&rtpQueue)) {
+                if (isCrossNetwork && !handleCrossNetworkStartup(PltGetMillis())) {
+                    break;
+                }
                 continue;
             }
 
@@ -254,6 +314,9 @@ static void VideoReceiveThreadProc(void* context) {
                                    ((unsigned char*)(encHeader + 1)), err - sizeof(ENC_VIDEO_HEADER), // The ciphertext is after the header
                                    (unsigned char*)buffer, &err)) {
                 Limelog("Failed to decrypt video packet!\n");
+                if (isCrossNetwork && !handleCrossNetworkStartup(PltGetMillis())) {
+                    break;
+                }
                 continue;
             }
         }
@@ -270,6 +333,12 @@ static void VideoReceiveThreadProc(void* context) {
             // The queue owns the buffer
             buffer = NULL;
         }
+
+        // Check after processing this packet so an IDR completed by the
+        // boundary datagram is observed before declaring failure.
+        if (isCrossNetwork && !handleCrossNetworkStartup(PltGetMillis())) {
+            break;
+        }
     }
 
     if (buffer != NULL) {
@@ -283,7 +352,17 @@ static void VideoReceiveThreadProc(void* context) {
 
 void notifyKeyFrameReceived(void) {
     // Remember that we got a full frame successfully
-    receivedFullFrame = true;
+    if (!receivedFullFrame) {
+        receivedFullFrame = true;
+        if (firstDataTimeMs != 0) {
+            uint64_t now = PltGetMillis();
+            Limelog("Received first complete video frame after %llu ms (startup IDR requests=%u, video packets=%u, FEC failed=%u)\n",
+                    (unsigned long long) (now - firstDataTimeMs),
+                    startupIdrRequestCount,
+                    (unsigned int) rtpQueue.stats.packetCountVideo,
+                    (unsigned int) rtpQueue.stats.packetCountFecFailed);
+        }
+    }
 }
 
 // Decoder thread proc
@@ -457,12 +536,18 @@ int startVideoStream(void* rendererContext, int drFlags) {
     } else {
         err = 0;  // Cross-network: no ping thread needed
 
+        startupWaitStartMs = PltGetMillis();
+        lastStartupIdrRequestMs = startupWaitStartMs;
+        startupIdrRequestCount = 0;
+
         // [GA] The drain above discarded stale packets including the initial IDR
         // frame. Request a fresh IDR via the control channel (now operational)
         // so the decoder gets a keyframe immediately.
         if (drained > 0) {
             Limelog("Requesting IDR frame after draining %d stale packets\n", drained);
             LiRequestIdrFrame();
+            startupIdrRequestCount = 1;
+            lastStartupIdrRequestMs = PltGetMillis();
         }
     }
     if (err != 0) {
